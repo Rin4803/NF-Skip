@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applySafetyMigration();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
         buildScreen();
@@ -44,6 +45,17 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshStatus();
+    }
+
+    private void applySafetyMigration() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getInt("safety_migration", 0) < 2) {
+            // The previous version could trigger Next Episode too early. Require
+            // the user to opt in again after installing this safer version.
+            prefs.edit().putBoolean(KEY_NEXT, false)
+                    .putInt("safety_migration", 2)
+                    .apply();
+        }
     }
 
     private void buildScreen() {
@@ -78,7 +90,7 @@ public class MainActivity extends Activity {
 
         addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
         addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
-        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, true);
+        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, false);
 
         addSectionTitle(page, "เวลาหน่วงก่อนกด");
         addDescription(page, "ตั้งเวลารอหลังตรวจพบปุ่ม ก่อนตรวจซ้ำและกดปุ่มที่ยังอยู่บนหน้าจอ");
@@ -104,7 +116,7 @@ public class MainActivity extends Activity {
         page.addView(openNetflix, buttonParams());
 
         TextView note = new TextView(this);
-        note.setText("ความปลอดภัย: แอปจะไม่กด Next Episode เพียงเพราะเห็นปุ่ม ต้องพบแถบเวลาเล่นที่เกิน 97% หรือข้อความนับถอยหลังตอนถัดไปก่อน และต้องเห็นเงื่อนไขต่อเนื่องอย่างน้อย 1.8 วินาที จากนั้นรออย่างน้อย 5 วินาทีและตรวจซ้ำก่อนกด หาก Netflix ไม่เปิดเผยข้อมูลช่วงท้าย แอปจะไม่กดข้ามตอน");
+        note.setText("ความปลอดภัย: Auto Next ปิดไว้หลังอัปเดต ต้องเปิดเองเมื่อต้องการใช้ แอปจะไม่กดเพียงเพราะเห็นปุ่ม ต้องพบแถบเวลาเล่นที่เกิน 97% หรือข้อความนับถอยหลังตอนถัดไปก่อน และต้องเห็นเงื่อนไขต่อเนื่องอย่างน้อย 1.8 วินาที จากนั้นรออย่างน้อย 5 วินาทีและตรวจซ้ำก่อนกด หาก Netflix ไม่เปิดเผยข้อมูลช่วงท้าย แอปจะไม่กดข้ามตอน");
         note.setTextColor(muted);
         note.setTextSize(12);
         note.setPadding(0, dp(17), 0, 0);
