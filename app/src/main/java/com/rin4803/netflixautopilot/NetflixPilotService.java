@@ -17,6 +17,8 @@ import android.util.DisplayMetrics;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.List;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
@@ -145,18 +147,43 @@ public class NetflixPilotService extends AccessibilityService {
     }
 
     private boolean isNetflixWindowActive() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = obtainNetflixRoot();
         if (root == null) return false;
-        try {
-            return root.getPackageName() != null && NETFLIX_PACKAGE.contentEquals(root.getPackageName());
-        } finally {
-            root.recycle();
+        root.recycle();
+        return true;
+    }
+
+    private AccessibilityNodeInfo obtainNetflixRoot() {
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active != null) {
+            if (active.getPackageName() != null && NETFLIX_PACKAGE.contentEquals(active.getPackageName())) {
+                return active;
+            }
+            active.recycle();
         }
+
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null) return null;
+            for (AccessibilityWindowInfo window : windows) {
+                if (window == null) continue;
+                AccessibilityNodeInfo candidate = window.getRoot();
+                if (candidate == null) continue;
+                if (candidate.getPackageName() != null
+                        && NETFLIX_PACKAGE.contentEquals(candidate.getPackageName())) {
+                    return candidate;
+                }
+                candidate.recycle();
+            }
+        } catch (RuntimeException ignored) {
+            // Some Android builds restrict window enumeration while secure video is playing.
+        }
+        return null;
     }
 
     private void scanCurrentWindow() {
         if (!isMasterEnabled()) return;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = obtainNetflixRoot();
         if (root == null) {
             setDiagnostic("อ่านหน้าต่าง Netflix ไม่ได้");
             return;
@@ -164,7 +191,7 @@ public class NetflixPilotService extends AccessibilityService {
 
         try {
             if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) {
-                setDiagnostic("หน้าต่างที่อ่านได้ไม่ใช่ Netflix: " + String.valueOf(root.getPackageName()));
+                setDiagnostic("ยังไม่พบ Accessibility window ของ Netflix");
                 return;
             }
             long now = System.currentTimeMillis();
@@ -448,7 +475,7 @@ public class NetflixPilotService extends AccessibilityService {
             if (action == ACTION_SKIP && !isFeatureEnabled(KEY_SKIP, true)) return;
             if (action == ACTION_NEXT && !isFeatureEnabled(KEY_NEXT, false)) return;
 
-            AccessibilityNodeInfo root = getRootInActiveWindow();
+            AccessibilityNodeInfo root = obtainNetflixRoot();
             if (root == null) {
                 setDiagnostic("กดไม่ได้: อ่านหน้าต่าง Netflix ไม่สำเร็จ");
                 return;
