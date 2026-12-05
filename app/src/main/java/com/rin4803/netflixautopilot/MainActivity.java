@@ -70,8 +70,11 @@ public class MainActivity extends Activity {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 5) {
-            prefs.edit().putInt(KEY_NEXT_DELAY, 0).putInt("safety_migration", 5).apply();
+        if (prefs.getInt("safety_migration", 0) < 6) {
+            prefs.edit().putBoolean(KEY_NEXT, true)
+                    .putInt(KEY_NEXT_DELAY, 0)
+                    .putInt("safety_migration", 6)
+                    .apply();
         }
     }
 
@@ -110,7 +113,7 @@ public class MainActivity extends Activity {
         addDivider(mainCard);
         addSwitchRow(mainCard, "ข้ามตอนต้น", "กด Skip Intro / Skip Recap ให้อัตโนมัติ", KEY_SKIP, true);
         addDivider(mainCard);
-        addSwitchRow(mainCard, "เล่นตอนถัดไปทันที", "แตะปุ่มตอนถัดไปทันทีที่ Netflix แสดงขึ้นมา", KEY_NEXT, false);
+        addSwitchRow(mainCard, "เล่นตอนถัดไปทันที", "แตะปุ่มตอนถัดไปทันทีที่ Netflix แสดงขึ้นมา", KEY_NEXT, true);
 
         TextView quickHeader = sectionTitle("เริ่มใช้งาน");
         page.addView(quickHeader, topMargin(dp(20)));
