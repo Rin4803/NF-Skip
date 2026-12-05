@@ -1,29 +1,30 @@
 package com.rin4803.netflixautopilot;
 
 import android.app.Activity;
-import android.content.ComponentName;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
-import android.provider.Settings;
-import android.text.TextUtils;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
-import android.widget.ArrayAdapter;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.net.Uri;
-import android.os.Build;
-import android.os.PowerManager;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "pilot_settings";
@@ -36,18 +37,28 @@ public class MainActivity extends Activity {
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
 
-    private TextView statusText;
-    private final int bg = Color.rgb(17, 24, 39);
-    private final int panel = Color.rgb(31, 41, 55);
-    private final int muted = Color.rgb(183, 194, 208);
-    private final int accent = Color.rgb(229, 9, 20);
+    private static final int BG = Color.rgb(13, 17, 27);
+    private static final int CARD = Color.rgb(25, 33, 47);
+    private static final int CARD_ALT = Color.rgb(32, 42, 58);
+    private static final int MUTED = Color.rgb(170, 182, 199);
+    private static final int WHITE = Color.WHITE;
+    private static final int RED = Color.rgb(229, 9, 20);
+    private static final int GREEN = Color.rgb(70, 190, 130);
+
+    private TextView statusTitle;
+    private TextView statusDetail;
+    private LinearLayout advancedPanel;
+    private LinearLayout diagnosticPanel;
+    private Button advancedButton;
+    private Button diagnosticButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         applySafetyMigration();
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         buildScreen();
     }
 
@@ -59,123 +70,213 @@ public class MainActivity extends Activity {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 4) {
-            // Keep the user's Auto Next choice, but migrate its delay to immediate.
-            prefs.edit().putInt(KEY_NEXT_DELAY, 0)
-                    .putInt("safety_migration", 4)
-                    .apply();
+        if (prefs.getInt("safety_migration", 0) < 5) {
+            prefs.edit().putInt(KEY_NEXT_DELAY, 0).putInt("safety_migration", 5).apply();
         }
     }
 
     private void buildScreen() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BG);
+
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(24), dp(20), dp(28));
-        page.setBackgroundColor(bg);
-        scroll.addView(page);
+        page.setPadding(dp(20), dp(22), dp(20), dp(30));
+        scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
 
-        TextView title = new TextView(this);
-        title.setText("NF-SKIP");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(23);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        page.addView(title);
+        TextView brand = text("NF-SKIP", 28, WHITE, true);
+        page.addView(brand);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("ระบบช่วยข้ามอินโทรและไปตอนถัดไปอัตโนมัติ");
-        subtitle.setTextColor(muted);
-        subtitle.setTextSize(14);
-        subtitle.setPadding(0, dp(7), 0, dp(18));
-        page.addView(subtitle);
+        TextView subtitle = text("ตัวช่วยข้ามอินโทรและไปตอนถัดไปบน Netflix", 13, MUTED, false);
+        LinearLayout.LayoutParams subtitleParams = wrap();
+        subtitleParams.topMargin = dp(4);
+        subtitleParams.bottomMargin = dp(18);
+        page.addView(subtitle, subtitleParams);
 
-        statusText = new TextView(this);
-        statusText.setTextColor(Color.WHITE);
-        statusText.setTextSize(14);
-        statusText.setPadding(dp(14), dp(13), dp(14), dp(13));
-        statusText.setBackground(round(panel, 14));
-        page.addView(statusText);
+        LinearLayout statusCard = card(page, CARD_ALT);
+        statusTitle = text("กำลังตรวจสอบสถานะ…", 17, WHITE, true);
+        statusCard.addView(statusTitle);
+        statusDetail = text("สถานะสิทธิ์และการทำงานจะแสดงตรงนี้", 12, MUTED, false);
+        LinearLayout.LayoutParams detailParams = wrap();
+        detailParams.topMargin = dp(7);
+        statusCard.addView(statusDetail, detailParams);
 
-        addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
-        addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
-        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เมื่อปุ่ม Netflix ปรากฏ)", KEY_NEXT, false);
-        addCheck(page, "แสดงปุ่มลอย NF (ลากย้ายตำแหน่งได้)", KEY_FLOATING, false);
-        addDescription(page, "ลากปุ่ม NF เพื่อย้ายตำแหน่งและปล่อยเพื่อบันทึก แตะหนึ่งครั้งเพื่อเปิดหรือปิดระบบอัตโนมัติ");
+        TextView mainHeader = sectionTitle("การทำงานหลัก");
+        page.addView(mainHeader, topMargin(dp(20)));
 
-        addSectionTitle(page, "เวลาหน่วงก่อนกด");
-        addDescription(page, "ตั้งเวลาหน่วงก่อนกดปุ่มตอนถัดไป หากเลือก “ทันที” ระบบจะกดทันทีที่พบปุ่ม Next ของ Netflix");
+        LinearLayout mainCard = card(page, CARD);
+        addSwitchRow(mainCard, "ระบบอัตโนมัติ", "สวิตช์หลัก เปิดหรือปิดการทำงานทั้งหมด", KEY_MASTER, true);
+        addDivider(mainCard);
+        addSwitchRow(mainCard, "ข้ามตอนต้น", "กด Skip Intro / Skip Recap ให้อัตโนมัติ", KEY_SKIP, true);
+        addDivider(mainCard);
+        addSwitchRow(mainCard, "เล่นตอนถัดไปทันที", "แตะปุ่มตอนถัดไปทันทีที่ Netflix แสดงขึ้นมา", KEY_NEXT, false);
 
-        addLabel(page, "ข้ามอินโทร");
-        addDelaySpinner(page, new String[]{"ทันที", "1 วินาที", "2 วินาที", "3 วินาที"},
+        TextView quickHeader = sectionTitle("เริ่มใช้งาน");
+        page.addView(quickHeader, topMargin(dp(20)));
+
+        LinearLayout quickCard = card(page, CARD);
+        Button accessibility = makeButton("①  เปิดสิทธิ์ Accessibility", RED);
+        accessibility.setOnClickListener(v -> openAccessibilitySettings());
+        quickCard.addView(accessibility, buttonMatch());
+
+        Button battery = makeButton("②  อนุญาตทำงานเบื้องหลัง", CARD_ALT);
+        battery.setOnClickListener(v -> requestBackgroundRun());
+        LinearLayout.LayoutParams batteryParams = buttonMatch();
+        batteryParams.topMargin = dp(10);
+        quickCard.addView(battery, batteryParams);
+
+        Button netflix = makeButton("เปิด Netflix", CARD_ALT);
+        netflix.setOnClickListener(v -> openNetflix());
+        LinearLayout.LayoutParams netflixParams = buttonMatch();
+        netflixParams.topMargin = dp(10);
+        quickCard.addView(netflix, netflixParams);
+
+        TextView help = text("ตั้งค่า 2 ข้อแรกเพียงครั้งเดียว จากนั้นเปิด Netflix ได้เลย ไม่ต้องเปิด NF-Skip ค้างไว้บนหน้าจอ", 12, MUTED, false);
+        LinearLayout.LayoutParams helpParams = wrap();
+        helpParams.topMargin = dp(11);
+        quickCard.addView(help, helpParams);
+
+        advancedButton = makeButton("การตั้งค่าเพิ่มเติม  ＋", CARD_ALT);
+        LinearLayout.LayoutParams advancedButtonParams = buttonMatch();
+        advancedButtonParams.topMargin = dp(20);
+        page.addView(advancedButton, advancedButtonParams);
+
+        advancedPanel = new LinearLayout(this);
+        advancedPanel.setOrientation(LinearLayout.VERTICAL);
+        advancedPanel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams advancedPanelParams = wrap();
+        advancedPanelParams.topMargin = dp(10);
+        page.addView(advancedPanel, advancedPanelParams);
+
+        LinearLayout advancedCard = card(advancedPanel, CARD);
+        addSwitchRow(advancedCard, "ปุ่มลอย NF", "แสดงปุ่มเล็กที่ลากย้ายตำแหน่งได้บน Netflix", KEY_FLOATING, false);
+        addDivider(advancedCard);
+        addText(advancedCard, "เวลาหน่วงก่อนข้ามอินโทร", 13, WHITE, true, dp(14), dp(10), 0, dp(5));
+        addDelaySpinner(advancedCard,
+                new String[]{"ทันที", "1 วินาที", "2 วินาที", "3 วินาที"},
                 new int[]{0, 1000, 2000, 3000}, KEY_SKIP_DELAY, 0);
-
-        addLabel(page, "เล่นตอนถัดไป");
-        addDelaySpinner(page, new String[]{"ทันที", "1 วินาที", "3 วินาที", "5 วินาที", "8 วินาที", "10 วินาที", "15 วินาที"},
-                new int[]{0, 1000, 3000, 5000, 8000, 10000, 15000}, KEY_NEXT_DELAY, 0);
-
-        Button accessibility = makeButton("เปิดการตั้งค่า Accessibility", accent);
-        accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        page.addView(accessibility, buttonParams());
-
-        Button backgroundAccess = makeButton("อนุญาตให้ NF-Skip ทำงานเบื้องหลัง", Color.rgb(55, 65, 81));
-        backgroundAccess.setOnClickListener(v -> requestBackgroundRun());
-        page.addView(backgroundAccess, buttonParams());
-        addDescription(page, "บน vivo ให้เปิด Autostart และอนุญาต Background power consumption ของ NF-Skip ด้วย เพื่อไม่ให้ระบบประหยัดพลังงานหยุดบริการ");
-
-        Button appSettings = makeButton("เปิดหน้าตั้งค่าแอป / Autostart", Color.rgb(55, 65, 81));
+        addText(advancedCard, "เวลาหน่วงก่อนเล่นตอนถัดไป", 13, WHITE, true, 0, dp(15), 0, dp(5));
+        addDelaySpinner(advancedCard,
+                new String[]{"ทันที", "1 วินาที", "3 วินาที", "5 วินาที", "8 วินาที", "10 วินาที"},
+                new int[]{0, 1000, 3000, 5000, 8000, 10000}, KEY_NEXT_DELAY, 0);
+        Button appSettings = makeButton("เปิดหน้าตั้งค่าแอป / Autostart", CARD_ALT);
+        LinearLayout.LayoutParams appSettingsParams = buttonMatch();
+        appSettingsParams.topMargin = dp(14);
+        advancedCard.addView(appSettings, appSettingsParams);
         appSettings.setOnClickListener(v -> openAppSettings());
-        page.addView(appSettings, buttonParams());
 
-        Button openNetflix = makeButton("เปิด Netflix", Color.rgb(55, 65, 81));
-        openNetflix.setOnClickListener(v -> {
-            try {
-                Intent launch = getPackageManager().getLaunchIntentForPackage("com.netflix.mediaclient");
-                if (launch == null) {
-                    statusText.setText("ไม่พบหน้าเปิดแอป Netflix ตรวจสอบว่าติดตั้ง Netflix อยู่หรือไม่");
-                    Toast.makeText(this, "ไม่พบแอป Netflix ในเครื่อง", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                launch.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                startActivity(launch);
-            } catch (ActivityNotFoundException | SecurityException error) {
-                statusText.setText("เปิด Netflix ไม่สำเร็จ: " + error.getClass().getSimpleName());
-                Toast.makeText(this, "เปิด Netflix ไม่สำเร็จ", Toast.LENGTH_LONG).show();
-            }
-        });
-        page.addView(openNetflix, buttonParams());
+        addText(advancedPanel,
+                "สำหรับ vivo: เปิด Autostart และอนุญาต Background power consumption ของ NF-Skip ในหน้าตั้งค่าแบตเตอรี่ด้วย",
+                12, MUTED, false, dp(4), dp(10), dp(4), 0);
 
-        Button copyReport = makeButton("คัดลอกรายงานการตรวจจับ", Color.rgb(55, 65, 81));
-        copyReport.setOnClickListener(v -> {
-            String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
-            String nodes = getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .getString(KEY_NODE_SUMMARY, "ยังไม่มีรายการ Accessibility nodes");
-            String report = "NF-Skip diagnostic" + System.lineSeparator() + "ล่าสุด: " + diagnostic + System.lineSeparator() + System.lineSeparator() + "Nodes:" + System.lineSeparator() + nodes;
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("NF-Skip diagnostic", report));
-                Toast.makeText(this, "คัดลอกรายงานแล้ว", Toast.LENGTH_SHORT).show();
-            }
-        });
-        page.addView(copyReport, buttonParams());
+        diagnosticButton = makeButton("รายงานการตรวจจับ  ＋", CARD_ALT);
+        LinearLayout.LayoutParams diagnosticButtonParams = buttonMatch();
+        diagnosticButtonParams.topMargin = dp(12);
+        page.addView(diagnosticButton, diagnosticButtonParams);
 
-        TextView note = new TextView(this);
-        note.setText("Auto Next จะกดทันทีเมื่อพบปุ่มตอนถัดไปที่ Netflix แสดงอยู่ และตรวจซ้ำว่าปุ่มยังอยู่ก่อนแตะ หากต้องการใช้งานให้เปิด “เล่นตอนถัดไปอัตโนมัติ” ด้วย\n\nการป้องกันแอปถูกปิด: อนุญาตการทำงานเบื้องหลังในหน้านี้ และบน vivo เปิด Autostart + Background power consumption ให้ NF-Skip ด้วย การปิดหน้าต่าง NF-Skip ไม่จำเป็นต้องเปิดแอปค้างไว้ แต่ Android ยังต้องอนุญาต Accessibility Service อยู่");
-        note.setTextColor(muted);
-        note.setTextSize(12);
-        note.setPadding(0, dp(17), 0, 0);
-        page.addView(note);
+        diagnosticPanel = new LinearLayout(this);
+        diagnosticPanel.setOrientation(LinearLayout.VERTICAL);
+        diagnosticPanel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams diagnosticPanelParams = wrap();
+        diagnosticPanelParams.topMargin = dp(9);
+        page.addView(diagnosticPanel, diagnosticPanelParams);
+
+        LinearLayout diagnosticCard = card(diagnosticPanel, CARD);
+        addText(diagnosticCard, "หากปุ่มตอนถัดไปยังไม่ถูกกด ให้คัดลอกรายงานนี้แล้วส่งกลับมา เพื่อดูว่า Netflix เปิดเผยชื่อปุ่มอะไรให้ระบบอ่านได้", 12, MUTED, false, 0, 0, 0, dp(10));
+        Button copyReport = makeButton("คัดลอกรายงาน", RED);
+        diagnosticCard.addView(copyReport, buttonMatch());
+        copyReport.setOnClickListener(v -> copyDiagnosticReport());
+
+        advancedButton.setOnClickListener(v -> togglePanel(advancedPanel, advancedButton,
+                "การตั้งค่าเพิ่มเติม", "การตั้งค่าเพิ่มเติม"));
+        diagnosticButton.setOnClickListener(v -> togglePanel(diagnosticPanel, diagnosticButton,
+                "รายงานการตรวจจับ", "รายงานการตรวจจับ"));
 
         setContentView(scroll);
         refreshStatus();
+    }
+
+    private void togglePanel(LinearLayout panel, Button button, String title, String ignored) {
+        boolean show = panel.getVisibility() != View.VISIBLE;
+        panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        button.setText(title + (show ? "  −" : "  ＋"));
+    }
+
+    private void addSwitchRow(LinearLayout parent, String title, String description, String key, boolean defaultValue) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(12), dp(2), dp(12));
+
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams labelsParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        row.addView(labels, labelsParams);
+
+        TextView titleView = text(title, 15, WHITE, true);
+        labels.addView(titleView);
+        TextView descView = text(description, 11, MUTED, false);
+        LinearLayout.LayoutParams descParams = wrap();
+        descParams.topMargin = dp(3);
+        labels.addView(descView, descParams);
+
+        Switch toggle = new Switch(this);
+        toggle.setShowText(false);
+        toggle.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(key, defaultValue));
+        if (Build.VERSION.SDK_INT >= 21) {
+            toggle.setThumbTintList(new android.content.res.ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{RED, Color.rgb(180, 188, 200)}));
+            toggle.setTrackTintList(new android.content.res.ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{Color.rgb(150, 38, 45), Color.rgb(80, 90, 105)}));
+        }
+        toggle.setOnCheckedChangeListener((buttonView, checked) -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(key, checked).apply();
+            if (KEY_MASTER.equals(key)) refreshStatus();
+        });
+        LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(-2, -2);
+        switchParams.leftMargin = dp(10);
+        row.addView(toggle, switchParams);
+        row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addDelaySpinner(LinearLayout parent, String[] labels, int[] values, String key, int defaultValue) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        int selected = 0;
+        int saved = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(key, defaultValue);
+        for (int i = 0; i < values.length; i++) if (values[i] == saved) selected = i;
+        spinner.setSelection(selected);
+        spinner.setBackground(round(Color.rgb(239, 242, 247), 10));
+        spinner.setPadding(dp(10), dp(3), dp(10), dp(3));
+        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parentView, View view, int position, long id) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(key, values[position]).apply();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parentView) { }
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(46));
+        parent.addView(spinner, params);
+    }
+
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "เปิดหน้าตั้งค่า Accessibility ไม่สำเร็จ", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void requestBackgroundRun() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
             if (power != null && power.isIgnoringBatteryOptimizations(getPackageName())) {
-                Toast.makeText(this, "NF-Skip ได้รับอนุญาตไม่ให้จำกัดแบตเตอรี่แล้ว", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "อนุญาตไม่จำกัดแบตเตอรี่แล้ว", Toast.LENGTH_SHORT).show();
                 openAppSettings();
                 return;
             }
@@ -185,7 +286,7 @@ public class MainActivity extends Activity {
                 startActivity(request);
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
-                // Fall back to the normal app details page on vendor-modified Android.
+                // Some vendor Android builds do not expose the per-app request screen.
             }
         }
         openAppSettings();
@@ -201,92 +302,105 @@ public class MainActivity extends Activity {
         }
     }
 
-    private CheckBox addCheck(LinearLayout parent, String label, String key, boolean defaultValue) {
-        CheckBox check = new CheckBox(this);
-        check.setText(label);
-        check.setTextColor(Color.WHITE);
-        check.setTextSize(15);
-        check.setButtonTintList(android.content.res.ColorStateList.valueOf(accent));
-        check.setPadding(dp(5), dp(9), dp(5), dp(9));
-        check.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(key, defaultValue));
-        check.setOnCheckedChangeListener((button, checked) -> {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(key, checked).apply();
-            if (KEY_MASTER.equals(key)) refreshStatus();
-        });
-        parent.addView(check);
-        return check;
-    }
-
-    private Spinner addDelaySpinner(LinearLayout parent, String[] labels, int[] values, String prefKey, int defaultValue) {
-        Spinner spinner = new Spinner(this);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        int selected = 0;
-        int saved = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(prefKey, defaultValue);
-        for (int i = 0; i < values.length; i++) if (values[i] == saved) selected = i;
-        spinner.setSelection(selected);
-        spinner.setBackground(round(Color.WHITE, 10));
-        spinner.setPadding(dp(8), dp(3), dp(8), dp(3));
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parentView, View view, int position, long id) {
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(prefKey, values[position]).apply();
+    private void openNetflix() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("com.netflix.mediaclient");
+            if (launch == null) {
+                Toast.makeText(this, "ไม่พบแอป Netflix ในเครื่อง", Toast.LENGTH_LONG).show();
+                return;
             }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parentView) { }
-        });
-        parent.addView(spinner, new LinearLayout.LayoutParams(-1, dp(48)));
-        return spinner;
+            launch.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            startActivity(launch);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "เปิด Netflix ไม่สำเร็จ", Toast.LENGTH_LONG).show();
+        }
     }
 
-    private void addSectionTitle(LinearLayout parent, String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(17);
-        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        label.setPadding(0, dp(18), 0, dp(4));
-        parent.addView(label);
+    private void copyDiagnosticReport() {
+        String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
+        String nodes = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_NODE_SUMMARY, "ยังไม่มีรายการ Accessibility nodes");
+        String report = "NF-Skip diagnostic" + System.lineSeparator()
+                + "Latest: " + diagnostic + System.lineSeparator()
+                + System.lineSeparator() + "Netflix Accessibility nodes:" + System.lineSeparator() + nodes;
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("NF-Skip diagnostic", report));
+            Toast.makeText(this, "คัดลอกรายงานแล้ว", Toast.LENGTH_SHORT).show();
+        }
     }
 
-    private void addLabel(LinearLayout parent, String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(14);
-        label.setPadding(0, dp(12), 0, dp(6));
-        parent.addView(label);
+    private LinearLayout card(LinearLayout parent, int color) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(15), dp(5), dp(15), dp(14));
+        card.setBackground(round(color, 17));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        parent.addView(card, params);
+        return card;
     }
 
-    private void addDescription(LinearLayout parent, String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setTextColor(muted);
-        label.setTextSize(12);
-        label.setPadding(0, 0, 0, dp(5));
-        parent.addView(label);
+    private void addDivider(LinearLayout parent) {
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(52, 63, 80));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(1));
+        parent.addView(divider, params);
+    }
+
+    private TextView sectionTitle(String value) {
+        return text(value, 16, WHITE, true);
+    }
+
+    private void addText(LinearLayout parent, String value, int size, int color, boolean bold,
+                         int left, int top, int right, int bottom) {
+        TextView view = text(value, size, color, bold);
+        view.setPadding(left, top, right, bottom);
+        parent.addView(view, wrap());
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setIncludeFontPadding(true);
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
     }
 
     private Button makeButton(String label, int color) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextColor(Color.WHITE);
+        button.setTextColor(WHITE);
         button.setTextSize(14);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(12), 0, dp(12), 0);
         button.setBackground(round(color, 12));
         return button;
     }
 
-    private LinearLayout.LayoutParams buttonParams() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
-        params.topMargin = dp(12);
+    private LinearLayout.LayoutParams buttonMatch() {
+        return new LinearLayout.LayoutParams(-1, dp(50));
+    }
+
+    private LinearLayout.LayoutParams wrap() {
+        return new LinearLayout.LayoutParams(-1, -2);
+    }
+
+    private LinearLayout.LayoutParams topMargin(int margin) {
+        LinearLayout.LayoutParams params = wrap();
+        params.topMargin = margin;
         return params;
     }
 
     private GradientDrawable round(int color, int radius) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(dp(radius));
-        return drawable;
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
     }
 
     private int dp(int value) {
@@ -294,22 +408,37 @@ public class MainActivity extends Activity {
     }
 
     private void refreshStatus() {
-        if (statusText == null) return;
-        boolean enabled = isAccessibilityEnabled();
+        if (statusTitle == null || statusDetail == null) return;
+
+        boolean accessibility = isAccessibilityEnabled();
         boolean master = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_MASTER, true);
-        if (!enabled) statusText.setText("สถานะ: ยังไม่ได้เปิด Accessibility Service\nกดปุ่มด้านล่างเพื่อไปเปิดสิทธิ์ให้แอป");
-        else if (!master) statusText.setText("สถานะ: Service พร้อมใช้งาน แต่ระบบอัตโนมัติปิดอยู่");
-        else statusText.setText("สถานะ: พร้อมทำงาน · รอเปิด Netflix");
+        boolean skip = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_SKIP, true);
+        boolean next = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_NEXT, false);
+
+        if (!accessibility) {
+            statusTitle.setText("ยังไม่ได้เปิดสิทธิ์ Accessibility");
+            statusTitle.setTextColor(Color.rgb(255, 190, 90));
+        } else if (!master) {
+            statusTitle.setText("ระบบอัตโนมัติปิดอยู่");
+            statusTitle.setTextColor(MUTED);
+        } else {
+            statusTitle.setText("NF-Skip พร้อมทำงาน");
+            statusTitle.setTextColor(GREEN);
+        }
+
+        StringBuilder detail = new StringBuilder();
+        detail.append("ข้ามอินโทร: ").append(skip ? "เปิด" : "ปิด")
+                .append("  ·  เล่นตอนถัดไป: ").append(next ? "เปิด" : "ปิด");
         String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
-                .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
-        statusText.append("\n\nตรวจจับล่าสุด: " + diagnostic);
+                .getString(KEY_DIAGNOSTIC, "รอเปิด Netflix");
+        detail.append("\nตรวจจับล่าสุด: ").append(diagnostic);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
             boolean unrestricted = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-            statusText.append(unrestricted
-                    ? "\nแบตเตอรี่: อนุญาตทำงานเบื้องหลังแล้ว"
-                    : "\nแบตเตอรี่: ยังมีโอกาสถูกระบบหยุดทำงาน");
+            detail.append("\nแบตเตอรี่: ").append(unrestricted ? "ไม่จำกัด" : "ยังอาจถูกจำกัด");
         }
+        statusDetail.setText(detail.toString());
     }
 
     private boolean isAccessibilityEnabled() {
