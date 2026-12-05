@@ -47,6 +47,8 @@ public class NetflixPilotService extends AccessibilityService {
     private static final long NEAR_END_STABLE_MS = 1200L;
     private static final long SKIP_REARM_ABSENT_MS = 1800L;
     private static final long NEXT_REARM_ABSENT_MS = 12000L;
+    private static final long NEXT_RETRY_INTERVAL_MS = 420L;
+    private static final int MAX_NEXT_TAP_ATTEMPTS = 5;
 
     private static final Pattern TIME_PAIR = Pattern.compile(
             "(?<!\\d)(\\d{1,2}):(\\d{2})\\s*(?:/|\\bof\\b)\\s*(\\d{1,2}):(\\d{2})(?!\\d)");
@@ -87,13 +89,15 @@ public class NetflixPilotService extends AccessibilityService {
     private long nextCandidateSince = 0L;
     private long nextAbsentSince = 0L;
     private boolean nextLatched = false;
+    private long nextLastAttemptAt = 0L;
+    private int nextTapAttempts = 0;
 
     private final Runnable scanRunnable = this::scanCurrentWindow;
     private final Runnable pollRunnable = new Runnable() {
         @Override public void run() {
             if (!monitoringNetflix) return;
             scanCurrentWindow();
-            if (monitoringNetflix) handler.postDelayed(this, 850L);
+            if (monitoringNetflix) handler.postDelayed(this, 220L);
         }
     };
 
@@ -107,9 +111,11 @@ public class NetflixPilotService extends AccessibilityService {
                     | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                     | AccessibilityEvent.TYPE_VIEW_CLICKED
                     | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                    | AccessibilityEvent.TYPE_VIEW_SCROLLED
+                    | AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
                     | AccessibilityEvent.TYPE_WINDOWS_CHANGED;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.notificationTimeout = 120;
+            info.notificationTimeout = 40;
             info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                     | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                     | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
@@ -120,10 +126,9 @@ public class NetflixPilotService extends AccessibilityService {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 4) {
-            // This release uses Netflix's explicit Next CTA as the trigger and taps it
-            // immediately, so migrate the previous five-second default to zero.
-            prefs.edit().putInt(KEY_NEXT_DELAY, 0).putInt("safety_migration", 4).apply();
+        if (prefs.getInt("safety_migration", 0) < 5) {
+            // The user asked for the Netflix Next prompt to be tapped immediately.
+            prefs.edit().putInt(KEY_NEXT_DELAY, 0).putInt("safety_migration", 5).apply();
         }
     }
 
@@ -156,9 +161,9 @@ public class NetflixPilotService extends AccessibilityService {
         }
 
         handler.removeCallbacks(scanRunnable);
-        handler.postDelayed(scanRunnable, 120L);
+        handler.postDelayed(scanRunnable, 45L);
         handler.removeCallbacks(pollRunnable);
-        handler.postDelayed(pollRunnable, 250L);
+        handler.postDelayed(pollRunnable, 100L);
     }
 
     private boolean isNetflixWindowActive() {
@@ -210,7 +215,7 @@ public class NetflixPilotService extends AccessibilityService {
                 return;
             }
             long now = System.currentTimeMillis();
-            if (now - lastSnapshotAt >= 1800L) {
+            if (now - lastSnapshotAt >= 700L) {
                 lastSnapshotAt = now;
                 saveNodeSummary(root);
             }
@@ -245,15 +250,28 @@ public class NetflixPilotService extends AccessibilityService {
             if (next == null) {
                 nextCandidateSince = 0L;
                 cancelPendingAction(ACTION_NEXT);
+
+                // A disappearing CTA is the only reliable confirmation that Netflix
+                // reacted. Do not latch merely because Android accepted a click request.
+                if (nextTapAttempts > 0 && !nextLatched) {
+                    nextLatched = true;
+                    nextTapAttempts = 0;
+                    nextLastAttemptAt = 0L;
+                    nextAbsentSince = now;
+                    setDiagnostic("ปุ่มตอนถัดไปหายไปแล้ว กำลังรอ Netflix เปิดตอนใหม่");
+                }
+
                 if (nextLatched) {
                     if (nextAbsentSince == 0L) nextAbsentSince = now;
                     if (now - nextAbsentSince >= NEXT_REARM_ABSENT_MS) {
                         nextLatched = false;
                         nextAbsentSince = 0L;
+                        nextTapAttempts = 0;
+                        nextLastAttemptAt = 0L;
                     }
                 }
-                if (isFeatureEnabled(KEY_NEXT, false)) {
-                    setDiagnostic("รอปุ่ม Play Next Episode");
+                if (isFeatureEnabled(KEY_NEXT, false) && !nextLatched) {
+                    setDiagnostic("กำลังรอปุ่มตอนถัดไปจาก Netflix");
                 }
                 return;
             }
@@ -267,14 +285,21 @@ public class NetflixPilotService extends AccessibilityService {
                 return;
             }
             if (nextLatched) {
-                setDiagnostic("ตอนถัดไปถูกสั่งแล้ว กำลังรอปุ่มหายไป");
+                setDiagnostic("ส่งคำสั่งตอนถัดไปแล้ว กำลังรอ Netflix เปิดตอนใหม่");
                 return;
             }
+            if (pendingAction == ACTION_NEXT) return;
+            if (nextTapAttempts >= MAX_NEXT_TAP_ATTEMPTS) {
+                setDiagnostic("แตะปุ่มตอนถัดไปแล้ว แต่ Netflix ยังไม่เปลี่ยนหน้าจอ");
+                return;
+            }
+            if (now - nextLastAttemptAt < NEXT_RETRY_INTERVAL_MS) return;
 
-            // Netflix only shows this labelled CTA when the next item can be started.
-            // Re-check that the same labelled control is still present immediately
-            // before tapping it; do not block on seek-bar percentages or hidden timers.
-            setDiagnostic("พบปุ่มเล่นตอนถัดไปแล้ว กำลังสั่งกด");
+            // Tap as soon as the CTA appears. If Android reports acceptance but the
+            // CTA stays visible, retry a limited number of times instead of latching.
+            setDiagnostic(nextTapAttempts == 0
+                    ? "พบปุ่มตอนถัดไป กำลังแตะทันที"
+                    : "ปุ่มตอนถัดไปยังอยู่ กำลังลองแตะอีกครั้ง");
             scheduleAction(ACTION_NEXT, Math.max(0, getDelay(KEY_NEXT_DELAY, 0)));
         } finally {
             root.recycle();
@@ -286,7 +311,7 @@ public class NetflixPilotService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo findMatchingNode(AccessibilityNodeInfo node, int action, int depth, int[] visited) {
-        if (node == null || depth > 26 || visited[0] > 4000) return null;
+        if (node == null || depth > 30 || visited[0] > 6000) return null;
         visited[0]++;
         if (node.isVisibleToUser() && matchesNode(node, action)) {
             return AccessibilityNodeInfo.obtain(node);
@@ -315,7 +340,9 @@ public class NetflixPilotService extends AccessibilityService {
             String id = normalize(rawId.replace('_', ' ').replace('.', ' ').replace('-', ' '));
             if (action == ACTION_SKIP && id.contains("skip")
                     && (id.contains("intro") || id.contains("recap") || id.contains("credit"))) return true;
-            if (action == ACTION_NEXT && (id.contains("next episode") || id.contains("play next"))) return true;
+            if (action == ACTION_NEXT && (id.contains("next episode") || id.contains("play next")
+                || id.contains("up next") || id.contains("autoplay") || id.contains("auto play")
+                || id.contains("next item") || id.contains("next title"))) return true;
         }
         return false;
     }
@@ -328,7 +355,7 @@ public class NetflixPilotService extends AccessibilityService {
     }
 
     private void appendNodeSummary(AccessibilityNodeInfo node, StringBuilder out, int depth, int[] count) {
-        if (node == null || depth > 28 || count[0] >= 250) return;
+        if (node == null || depth > 30 || count[0] >= 420) return;
         count[0]++;
         if (node.isVisibleToUser()) {
             String text = safeLabel(node.getText());
@@ -339,7 +366,7 @@ public class NetflixPilotService extends AccessibilityService {
             if (android.os.Build.VERSION.SDK_INT >= 28) tooltip = safeLabel(node.getTooltipText());
             String joined = (text + " " + desc + " " + hint + " " + id + " " + tooltip).trim();
             if (!joined.isEmpty()) {
-                if (out.length() < 2200) {
+                if (out.length() < 4800) {
                     out.append("• ").append(joined).append(" [")
                             .append(node.isClickable() ? "clickable" : "node").append("]\n");
                 }
@@ -380,7 +407,13 @@ public class NetflixPilotService extends AccessibilityService {
                     || value.equals("เล่นรายการ") || value.startsWith("เล่นรายการ ")
                     || value.equals("เล่นรายการถัดไป") || value.contains("เล่นรายการถัดไป")
                     || value.contains("กำลังเล่นตอนถัดไป") || value.contains("กำลังเล่นรายการถัดไป")
-                    || value.equals("รับชมตอนถัดไป") || value.equals("ดูตอนถัดไป");
+                    || value.contains("กำลังเล่นรายการ") || value.contains("กำลังเล่นตอน")
+                    || value.equals("เล่นรายการ") || value.startsWith("เล่นรายการ ")
+                    || value.equals("เล่นรายการนี้") || value.contains("รายการถัดไป")
+                    || value.contains("เริ่มตอนถัดไป") || value.contains("เริ่มตอนต่อไป")
+                    || value.equals("รับชมตอนถัดไป") || value.equals("ดูตอนถัดไป")
+                    || value.equals("up next") || value.startsWith("up next ")
+                    || value.contains("watch next") || value.contains("continue to next");
         }
         return false;
     }
@@ -472,7 +505,9 @@ public class NetflixPilotService extends AccessibilityService {
 
     private void scheduleAction(int action, int delayMs) {
         long now = System.currentTimeMillis();
-        if (pendingAction != ACTION_NONE || now - lastActionAt < 4000L) return;
+        if (pendingAction != ACTION_NONE) return;
+        if (action == ACTION_SKIP && now - lastActionAt < 4000L) return;
+        if (action == ACTION_NEXT && now - nextLastAttemptAt < NEXT_RETRY_INTERVAL_MS) return;
 
         pendingAction = action;
         pendingRunnable = () -> {
@@ -497,21 +532,28 @@ public class NetflixPilotService extends AccessibilityService {
 
                 AccessibilityNodeInfo match = findMatchingNode(root, action);
                 if (match == null) {
-                    setDiagnostic(action == ACTION_SKIP ? "พบปุ่มก่อนหน้าแต่ปุ่มหายไปก่อนกด" : "ปุ่ม Next หายไปก่อนกด");
+                    if (action == ACTION_NEXT && nextTapAttempts > 0) {
+                        nextLatched = true;
+                        nextTapAttempts = 0;
+                        nextAbsentSince = System.currentTimeMillis();
+                        setDiagnostic("ปุ่มตอนถัดไปหายไปก่อนแตะ คาดว่า Netflix เริ่มเปลี่ยนตอนแล้ว");
+                    } else {
+                        setDiagnostic(action == ACTION_SKIP ? "พบปุ่มก่อนหน้าแต่ปุ่มหายไปก่อนกด" : "ปุ่ม Next หายไปก่อนกด");
+                    }
                     return;
                 }
 
                 boolean accepted = clickMatchedNode(match, action);
-                if (accepted) {
+                if (action == ACTION_NEXT) {
+                    nextLastAttemptAt = System.currentTimeMillis();
+                    nextTapAttempts++;
+                    setDiagnostic(accepted
+                            ? "ส่งคำสั่งแตะตอนถัดไปแล้ว กำลังตรวจว่าหน้าจอเปลี่ยนหรือไม่"
+                            : "แตะตอนถัดไปไม่สำเร็จ กำลังรอลองใหม่");
+                } else if (accepted) {
                     lastActionAt = System.currentTimeMillis();
-                    if (action == ACTION_NEXT) {
-                        nextLatched = true;
-                        nextCandidateSince = 0L;
-                        setDiagnostic("ส่งคำสั่งกด Play Next Episode แล้ว");
-                    } else {
-                        skipLatched = true;
-                        setDiagnostic("ส่งคำสั่งกด Skip Intro / Skip Recap แล้ว");
-                    }
+                    skipLatched = true;
+                    setDiagnostic("ส่งคำสั่งกด Skip Intro / Skip Recap แล้ว");
                 } else {
                     setDiagnostic("พบปุ่มแล้ว แต่ Netflix ปฏิเสธคำสั่งกด กรุณาทดลองแตะปุ่มเอง");
                 }
@@ -523,52 +565,72 @@ public class NetflixPilotService extends AccessibilityService {
         handler.postDelayed(pendingRunnable, Math.max(0, delayMs));
     }
 
-    // Click the labelled node, then its clickable parents; use a gesture only at the
-    // centre of the exact matched label if Netflix's custom view rejects ACTION_CLICK.
+    // Prefer the actual clickable Netflix control's bounds over the smaller text label.
+    // If ACTION_CLICK is accepted but the control stays visible, the scanner retries.
     private boolean clickMatchedNode(AccessibilityNodeInfo match, int action) {
-        Rect bounds = new Rect();
-        match.getBoundsInScreen(bounds);
+        Rect matchBounds = new Rect();
+        match.getBoundsInScreen(matchBounds);
+        Rect tapBounds = new Rect(matchBounds);
 
         AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(match);
         match.recycle();
         for (int i = 0; current != null && i < 8; i++) {
-            if (bounds.isEmpty()) current.getBoundsInScreen(bounds);
-            if (current.isEnabled() && current.isClickable()
-                    && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                current.recycle();
-                return true;
+            Rect candidateBounds = new Rect();
+            current.getBoundsInScreen(candidateBounds);
+            if (current.isEnabled() && current.isClickable()) {
+                if (isReasonableTapBounds(candidateBounds)) {
+                    tapBounds.set(candidateBounds);
+                }
+                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    current.recycle();
+                    return true;
+                }
             }
             AccessibilityNodeInfo parent = current.getParent();
             current.recycle();
             current = parent;
         }
 
-        if (bounds.isEmpty() || !isMasterEnabled()) return false;
+        if (!isReasonableTapBounds(tapBounds) || !isMasterEnabled()) return false;
         Path path = new Path();
-        path.moveTo(bounds.centerX(), bounds.centerY());
+        path.moveTo(tapBounds.centerX(), tapBounds.centerY());
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 90))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 70))
                 .build();
         return dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription description) {
-                setDiagnostic("ส่งการแตะปุ่มที่ตรวจพบแล้ว");
+                setDiagnostic(action == ACTION_NEXT
+                        ? "ส่งการแตะปุ่มตอนถัดไปแล้ว"
+                        : "ส่งการแตะปุ่มข้ามอินโทรแล้ว");
+                handler.postDelayed(scanRunnable, 100L);
             }
             @Override
             public void onCancelled(GestureDescription description) {
                 if (action == ACTION_NEXT) {
-                    nextLatched = false;
-                    nextAbsentSince = 0L;
+                    nextLastAttemptAt = 0L;
+                    nextTapAttempts = Math.max(0, nextTapAttempts - 1);
                 } else if (action == ACTION_SKIP) {
                     skipLatched = false;
                     skipAbsentSince = 0L;
                 }
                 setDiagnostic("Android ยกเลิกการแตะปุ่ม กำลังลองตรวจปุ่มอีกครั้ง");
                 if (monitoringNetflix && isMasterEnabled()) {
-                    handler.postDelayed(scanRunnable, 600L);
+                    handler.postDelayed(scanRunnable, 120L);
                 }
             }
         }, handler);
+    }
+
+    private boolean isReasonableTapBounds(Rect bounds) {
+        if (bounds == null || bounds.isEmpty()) return false;
+        DisplayMetrics metrics = new DisplayMetrics();
+        if (windowManager == null) windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (windowManager == null) return true;
+        windowManager.getDefaultDisplay().getMetrics(metrics);
+        long area = (long) bounds.width() * (long) bounds.height();
+        long screenArea = (long) metrics.widthPixels * (long) metrics.heightPixels;
+        return area > 0 && (screenArea <= 0 || area < screenArea * 0.55d);
     }
 
     private void cancelPendingAction(int action) {
