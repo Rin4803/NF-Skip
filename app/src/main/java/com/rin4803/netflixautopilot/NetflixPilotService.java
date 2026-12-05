@@ -14,6 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class NetflixPilotService extends AccessibilityService {
     private static final String NETFLIX_PACKAGE = "com.netflix.mediaclient";
@@ -28,13 +30,30 @@ public class NetflixPilotService extends AccessibilityService {
     private static final int ACTION_SKIP = 1;
     private static final int ACTION_NEXT = 2;
 
+    // Fail closed: a Next Episode button alone is NOT proof that the episode is ending.
+    private static final double NEAR_END_RATIO = 0.97d;
+    private static final long NEAR_END_STABLE_MS = 1800L;
+    private static final long SKIP_REARM_ABSENT_MS = 2200L;
+    private static final long NEXT_REARM_ABSENT_MS = 12000L;
+
+    private static final Pattern TIME_PAIR = Pattern.compile(
+            "(?<!\\d)(\\d{1,2}):(\\d{2})\\s*(?:/|\\bof\\b)\\s*(\\d{1,2}):(\\d{2})(?!\\d)");
+    private static final Pattern COUNTDOWN_NUMBER = Pattern.compile("\\d+");
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private TextView floatingView;
+
     private Runnable pendingRunnable;
     private int pendingAction = ACTION_NONE;
     private long lastActionAt = 0L;
-    private long lastScheduleAt = 0L;
+
+    private long skipAbsentSince = 0L;
+    private boolean skipLatched = false;
+
+    private long nextCandidateSince = 0L;
+    private long nextAbsentSince = 0L;
+    private boolean nextLatched = false;
 
     @Override
     protected void onServiceConnected() {
@@ -45,7 +64,7 @@ public class NetflixPilotService extends AccessibilityService {
                     | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                     | AccessibilityEvent.TYPE_VIEW_CLICKED;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.notificationTimeout = 120;
+            info.notificationTimeout = 150;
             info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                     | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             setServiceInfo(info);
@@ -63,11 +82,12 @@ public class NetflixPilotService extends AccessibilityService {
         }
         showFloatingControl();
         if (!isMasterEnabled()) {
+            cancelPending();
             updateFloatingLabel("NF-Skip · OFF");
             return;
         }
         handler.removeCallbacks(scanRunnable);
-        handler.postDelayed(scanRunnable, 180L);
+        handler.postDelayed(scanRunnable, 220L);
     }
 
     private final Runnable scanRunnable = this::scanCurrentWindow;
@@ -78,33 +98,96 @@ public class NetflixPilotService extends AccessibilityService {
         if (root == null) return;
         try {
             if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) return;
-            if (isFeatureEnabled(KEY_SKIP, true)) {
-                AccessibilityNodeInfo skip = findMatchingNode(root, ACTION_SKIP, 0, new int[]{0});
-                if (skip != null) {
+
+            long now = System.currentTimeMillis();
+
+            // Intro/recap controls are transient. Latch after one attempt and re-arm only
+            // after the control has been absent for a short period.
+            AccessibilityNodeInfo skip = findMatchingNode(root, ACTION_SKIP);
+            if (skip == null) {
+                if (skipLatched) {
+                    if (skipAbsentSince == 0L) skipAbsentSince = now;
+                    if (now - skipAbsentSince >= SKIP_REARM_ABSENT_MS) {
+                        skipLatched = false;
+                        skipAbsentSince = 0L;
+                    }
+                }
+            } else {
+                skip.recycle();
+                skipAbsentSince = 0L;
+                if (skipLatched) return;
+                if (isFeatureEnabled(KEY_SKIP, true)) {
                     scheduleAction(ACTION_SKIP, getDelay(KEY_SKIP_DELAY, 0));
                     return;
                 }
             }
-            if (isFeatureEnabled(KEY_NEXT, true)) {
-                AccessibilityNodeInfo next = findMatchingNode(root, ACTION_NEXT, 0, new int[]{0});
-                if (next != null) scheduleAction(ACTION_NEXT, getDelay(KEY_NEXT_DELAY, 5000));
+
+            // Next Episode is often exposed before the episode actually ends.
+            // Require both the exact CTA and independent end-of-episode evidence.
+            AccessibilityNodeInfo next = findMatchingNode(root, ACTION_NEXT);
+            if (next == null) {
+                nextCandidateSince = 0L;
+                cancelPendingAction(ACTION_NEXT);
+                if (nextLatched) {
+                    if (nextAbsentSince == 0L) nextAbsentSince = now;
+                    if (now - nextAbsentSince >= NEXT_REARM_ABSENT_MS) {
+                        nextLatched = false;
+                        nextAbsentSince = 0L;
+                    }
+                }
+                updateFloatingLabel(nextLatched ? "NF-Skip · WAIT" : "NF-Skip · ON");
+                return;
             }
+            next.recycle();
+            nextAbsentSince = 0L;
+
+            if (!isFeatureEnabled(KEY_NEXT, true)) {
+                nextCandidateSince = 0L;
+                cancelPendingAction(ACTION_NEXT);
+                return;
+            }
+            if (nextLatched) {
+                updateFloatingLabel("NF-Skip · WAIT");
+                return;
+            }
+            if (!hasNearEndEvidence(root, 0, new int[]{0})) {
+                nextCandidateSince = 0L;
+                cancelPendingAction(ACTION_NEXT);
+                updateFloatingLabel("พบ Next · ยังไม่ใกล้จบ");
+                return;
+            }
+
+            if (nextCandidateSince == 0L) nextCandidateSince = now;
+            if (now - nextCandidateSince < NEAR_END_STABLE_MS) {
+                handler.removeCallbacks(scanRunnable);
+                handler.postDelayed(scanRunnable, 450L);
+                updateFloatingLabel("ตรวจช่วงท้ายตอน…");
+                return;
+            }
+
+            scheduleAction(ACTION_NEXT, Math.max(5000, getDelay(KEY_NEXT_DELAY, 5000)));
         } finally {
             root.recycle();
         }
     }
 
+    private AccessibilityNodeInfo findMatchingNode(AccessibilityNodeInfo node, int action) {
+        return findMatchingNode(node, action, 0, new int[]{0});
+    }
+
     private AccessibilityNodeInfo findMatchingNode(AccessibilityNodeInfo node, int action, int depth, int[] visited) {
-        if (node == null || depth > 18 || visited[0] > 650) return null;
+        if (node == null || depth > 20 || visited[0] > 900) return null;
         visited[0]++;
-        CharSequence text = node.getText();
-        CharSequence description = node.getContentDescription();
-        if (node.isVisibleToUser() && (matches(text, action) || matches(description, action))) return node;
+        if (node.isVisibleToUser()
+                && (matches(node.getText(), action) || matches(node.getContentDescription(), action))) {
+            return AccessibilityNodeInfo.obtain(node);
+        }
 
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             AccessibilityNodeInfo found = findMatchingNode(child, action, depth + 1, visited);
+            child.recycle();
             if (found != null) return found;
         }
         return null;
@@ -112,7 +195,7 @@ public class NetflixPilotService extends AccessibilityService {
 
     private boolean matches(CharSequence raw, int action) {
         if (raw == null) return false;
-        String value = raw.toString().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String value = normalize(raw);
         if (action == ACTION_SKIP) {
             return value.equals("skip intro")
                     || value.equals("skip recap")
@@ -123,60 +206,154 @@ public class NetflixPilotService extends AccessibilityService {
                     || value.equals("ข้ามสรุปตอนก่อนหน้า");
         }
         if (action == ACTION_NEXT) {
+            // Deliberately do not match generic labels such as "Next" or "Next Episode".
             return value.equals("play next episode")
-                    || value.equals("next episode")
                     || value.equals("เล่นตอนถัดไป")
-                    || value.equals("เล่นตอนต่อไป")
-                    || value.equals("ตอนถัดไป")
-                    || value.equals("ตอนต่อไป");
+                    || value.equals("เล่นตอนต่อไป");
         }
         return false;
     }
 
+    private String normalize(CharSequence raw) {
+        return raw.toString().trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    private boolean hasNearEndEvidence(AccessibilityNodeInfo node, int depth, int[] visited) {
+        if (node == null || depth > 20 || visited[0] > 900) return false;
+        visited[0]++;
+
+        if (node.isVisibleToUser()) {
+            AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
+            if (range != null) {
+                CharSequence className = node.getClassName();
+                String classValue = className == null ? "" : className.toString().toLowerCase(Locale.ROOT);
+                boolean progressWidget = classValue.contains("seek")
+                        || classValue.contains("progress")
+                        || classValue.contains("slider");
+                float min = range.getMin();
+                float max = range.getMax();
+                if (progressWidget && max > min) {
+                    double ratio = (range.getCurrent() - min) / (max - min);
+                    if (ratio >= NEAR_END_RATIO) return true;
+                }
+            }
+
+            if (timeTextShowsNearEnd(node.getText()) || timeTextShowsNearEnd(node.getContentDescription())) {
+                return true;
+            }
+            if (hasExplicitNextCountdown(node.getText()) || hasExplicitNextCountdown(node.getContentDescription())) {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            boolean found = hasNearEndEvidence(child, depth + 1, visited);
+            child.recycle();
+            if (found) return true;
+        }
+        return false;
+    }
+
+    private boolean timeTextShowsNearEnd(CharSequence raw) {
+        if (raw == null) return false;
+        Matcher matcher = TIME_PAIR.matcher(raw.toString());
+        while (matcher.find()) {
+            try {
+                int current = Integer.parseInt(matcher.group(1)) * 60
+                        + Integer.parseInt(matcher.group(2));
+                int total = Integer.parseInt(matcher.group(3)) * 60
+                        + Integer.parseInt(matcher.group(4));
+                if (total >= 300 && current <= total && current > 0
+                        && ((double) current / (double) total) >= NEAR_END_RATIO) return true;
+            } catch (NumberFormatException ignored) {
+                // Ignore malformed accessibility text.
+            }
+        }
+        return false;
+    }
+
+    private boolean hasExplicitNextCountdown(CharSequence raw) {
+        if (raw == null) return false;
+        String value = normalize(raw);
+        boolean countdownPhrase = (value.contains("next episode") && (value.contains("in ") || value.contains("starts in")))
+                || value.contains("ตอนถัดไปใน")
+                || value.contains("ตอนต่อไปใน")
+                || value.contains("เริ่มตอนถัดไปใน")
+                || value.contains("เริ่มตอนต่อไปใน");
+        return countdownPhrase && COUNTDOWN_NUMBER.matcher(value).find();
+    }
+
     private void scheduleAction(int action, int delayMs) {
         long now = System.currentTimeMillis();
-        if (pendingAction != ACTION_NONE || now - lastActionAt < 7000L || now - lastScheduleAt < 1000L) return;
+        if (pendingAction != ACTION_NONE || now - lastActionAt < 4000L) return;
 
         pendingAction = action;
-        lastScheduleAt = now;
         pendingRunnable = () -> {
             int expected = pendingAction;
             pendingAction = ACTION_NONE;
+            pendingRunnable = null;
             if (expected != action || !isMasterEnabled()) return;
             if (action == ACTION_SKIP && !isFeatureEnabled(KEY_SKIP, true)) return;
             if (action == ACTION_NEXT && !isFeatureEnabled(KEY_NEXT, true)) return;
 
             AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root == null) {
-                updateFloatingLabel("NF-Skip · ON");
-                return;
-            }
+            if (root == null) return;
             try {
                 if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) return;
-                AccessibilityNodeInfo match = findMatchingNode(root, action, 0, new int[]{0});
+
+                if (action == ACTION_NEXT) {
+                    // Re-check both the CTA and near-end evidence immediately before tapping.
+                    if (nextLatched || nextCandidateSince == 0L
+                            || System.currentTimeMillis() - nextCandidateSince < NEAR_END_STABLE_MS
+                            || !hasNearEndEvidence(root, 0, new int[]{0})) return;
+                }
+
+                AccessibilityNodeInfo match = findMatchingNode(root, action);
                 if (match == null) return;
-                AccessibilityNodeInfo clickable = findClickableAncestor(match);
-                if (clickable != null && clickable.isEnabled()) {
-                    boolean clicked = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                    if (clicked) lastActionAt = System.currentTimeMillis();
+
+                // Latch an action after the attempt, including a failed accessibility click,
+                // so a persistent control cannot be tapped repeatedly.
+                if (action == ACTION_NEXT) {
+                    nextLatched = true;
+                    nextCandidateSince = 0L;
+                } else {
+                    skipLatched = true;
+                }
+
+                boolean clicked = clickClickableAncestor(match);
+                if (clicked) {
+                    lastActionAt = System.currentTimeMillis();
+                    updateFloatingLabel(action == ACTION_NEXT ? "เล่นตอนถัดไปแล้ว" : "ข้ามอินโทรแล้ว");
                 }
             } finally {
                 root.recycle();
-                updateFloatingLabel("NF-Skip · ON");
             }
         };
 
         handler.postDelayed(pendingRunnable, Math.max(0, delayMs));
-        updateFloatingLabel(action == ACTION_SKIP ? "กำลังรอข้ามอินโทร…" : "กำลังรอเล่นตอนถัดไป…");
+        updateFloatingLabel(action == ACTION_SKIP ? "กำลังข้ามอินโทร…" : "รอยืนยันช่วงท้ายตอน…");
     }
 
-    private AccessibilityNodeInfo findClickableAncestor(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo current = node;
+    // Takes ownership of the matched node and walks up to its clickable parent.
+    private boolean clickClickableAncestor(AccessibilityNodeInfo match) {
+        AccessibilityNodeInfo current = match;
         for (int i = 0; current != null && i < 7; i++) {
-            if (current.isClickable()) return current;
-            current = current.getParent();
+            if (current.isClickable() && current.isEnabled()) {
+                boolean result = current.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                current.recycle();
+                return result;
+            }
+            AccessibilityNodeInfo parent = current.getParent();
+            current.recycle();
+            current = parent;
         }
-        return null;
+        return false;
+    }
+
+    private void cancelPendingAction(int action) {
+        if (pendingAction == action) cancelPending();
     }
 
     private boolean isMasterEnabled() {
@@ -238,8 +415,8 @@ public class NetflixPilotService extends AccessibilityService {
     private void updateFloatingLabel(String text) {
         if (floatingView == null) return;
         floatingView.setText(text);
-        boolean enabled = isMasterEnabled();
-        floatingView.setBackground(pill(enabled ? Color.rgb(190, 20, 30) : Color.rgb(70, 78, 90)));
+        floatingView.setBackground(pill(isMasterEnabled()
+                ? Color.rgb(190, 20, 30) : Color.rgb(70, 78, 90)));
     }
 
     private GradientDrawable pill(int color) {
