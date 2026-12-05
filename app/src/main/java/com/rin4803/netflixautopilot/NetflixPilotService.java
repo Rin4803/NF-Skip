@@ -126,9 +126,12 @@ public class NetflixPilotService extends AccessibilityService {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 5) {
-            // The user asked for the Netflix Next prompt to be tapped immediately.
-            prefs.edit().putInt(KEY_NEXT_DELAY, 0).putInt("safety_migration", 5).apply();
+        if (prefs.getInt("safety_migration", 0) < 6) {
+            // Auto Next is now the requested primary feature; enable it once on upgrade.
+            prefs.edit().putBoolean(KEY_NEXT, true)
+                    .putInt(KEY_NEXT_DELAY, 0)
+                    .putInt("safety_migration", 6)
+                    .apply();
         }
     }
 
