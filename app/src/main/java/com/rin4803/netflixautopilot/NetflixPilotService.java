@@ -227,12 +227,15 @@ public class NetflixPilotService extends AccessibilityService {
             if (range != null) {
                 CharSequence className = node.getClassName();
                 String classValue = className == null ? "" : className.toString().toLowerCase(Locale.ROOT);
-                boolean progressWidget = classValue.contains("seek")
-                        || classValue.contains("progress")
-                        || classValue.contains("slider");
+                CharSequence rawViewId = node.getViewIdResourceName();
+                String viewId = rawViewId == null ? "" : rawViewId.toString().toLowerCase(Locale.ROOT);
+                boolean seekBar = classValue.contains("seekbar")
+                        || viewId.contains("seekbar")
+                        || viewId.contains("seek_bar");
+                boolean volumeControl = viewId.contains("volume");
                 float min = range.getMin();
                 float max = range.getMax();
-                if (progressWidget && max > min) {
+                if (seekBar && !volumeControl && max > min) {
                     double ratio = (range.getCurrent() - min) / (max - min);
                     if (ratio >= NEAR_END_RATIO) return true;
                 }
