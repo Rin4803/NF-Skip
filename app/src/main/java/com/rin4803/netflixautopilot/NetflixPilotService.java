@@ -410,10 +410,13 @@ public class NetflixPilotService extends AccessibilityService {
                     || value.contains("กำลังเล่นรายการ") || value.contains("กำลังเล่นตอน")
                     || value.equals("เล่นรายการ") || value.startsWith("เล่นรายการ ")
                     || value.equals("เล่นรายการนี้") || value.contains("รายการถัดไป")
+                    || value.contains("เล่นรายการต่อไป") || value.contains("รายการต่อไป")
                     || value.contains("เริ่มตอนถัดไป") || value.contains("เริ่มตอนต่อไป")
+                    || value.contains("รายการจะเริ่มเล่น") || value.contains("เล่นตอนต่อไป")
                     || value.equals("รับชมตอนถัดไป") || value.equals("ดูตอนถัดไป")
                     || value.equals("up next") || value.startsWith("up next ")
-                    || value.contains("watch next") || value.contains("continue to next");
+                    || value.contains("watch next") || value.contains("continue to next")
+                    || value.contains("playing next") || value.contains("play next title");
         }
         return false;
     }
@@ -565,12 +568,13 @@ public class NetflixPilotService extends AccessibilityService {
         handler.postDelayed(pendingRunnable, Math.max(0, delayMs));
     }
 
-    // Prefer the actual clickable Netflix control's bounds over the smaller text label.
-    // If ACTION_CLICK is accepted but the control stays visible, the scanner retries.
+    // Prefer a real screen tap for the Next CTA. Some Netflix overlay controls
+    // report ACTION_CLICK as accepted but do not activate until physically tapped.
     private boolean clickMatchedNode(AccessibilityNodeInfo match, int action) {
         Rect matchBounds = new Rect();
         match.getBoundsInScreen(matchBounds);
         Rect tapBounds = new Rect(matchBounds);
+        AccessibilityNodeInfo clickableFallback = null;
 
         AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(match);
         match.recycle();
@@ -580,9 +584,14 @@ public class NetflixPilotService extends AccessibilityService {
             if (current.isEnabled() && current.isClickable()) {
                 if (isReasonableTapBounds(candidateBounds)) {
                     tapBounds.set(candidateBounds);
+                    if (action == ACTION_NEXT) {
+                        clickableFallback = AccessibilityNodeInfo.obtain(current);
+                    }
                 }
-                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                if (action == ACTION_SKIP
+                        && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     current.recycle();
+                    if (clickableFallback != null) clickableFallback.recycle();
                     return true;
                 }
             }
@@ -591,13 +600,18 @@ public class NetflixPilotService extends AccessibilityService {
             current = parent;
         }
 
-        if (!isReasonableTapBounds(tapBounds) || !isMasterEnabled()) return false;
+        if (!isReasonableTapBounds(tapBounds) || !isMasterEnabled()) {
+            if (clickableFallback != null) clickableFallback.recycle();
+            return false;
+        }
+
         Path path = new Path();
         path.moveTo(tapBounds.centerX(), tapBounds.centerY());
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, 70))
                 .build();
-        return dispatchGesture(gesture, new GestureResultCallback() {
+
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription description) {
                 setDiagnostic(action == ACTION_NEXT
@@ -620,6 +634,17 @@ public class NetflixPilotService extends AccessibilityService {
                 }
             }
         }, handler);
+
+        if (dispatched) {
+            if (clickableFallback != null) clickableFallback.recycle();
+            return true;
+        }
+
+        boolean fallbackAccepted = clickableFallback != null
+                && clickableFallback.isEnabled()
+                && clickableFallback.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (clickableFallback != null) clickableFallback.recycle();
+        return fallbackAccepted;
     }
 
     private boolean isReasonableTapBounds(Rect bounds) {
