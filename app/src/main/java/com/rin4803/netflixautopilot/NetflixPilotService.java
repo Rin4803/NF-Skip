@@ -11,6 +11,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.util.DisplayMetrics;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -49,6 +53,13 @@ public class NetflixPilotService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private TextView floatingView;
+    private WindowManager.LayoutParams floatingParams;
+    private float touchDownRawX;
+    private float touchDownRawY;
+    private int touchStartX;
+    private int touchStartY;
+    private boolean floatingDragged;
+    private int touchSlop;
     private Runnable pendingRunnable;
     private int pendingAction = ACTION_NONE;
     private long lastActionAt = 0L;
@@ -480,28 +491,87 @@ public class NetflixPilotService extends AccessibilityService {
         floatingView.setGravity(Gravity.CENTER);
         floatingView.setPadding(dp(10), dp(8), dp(10), dp(8));
         floatingView.setBackground(pill(isMasterEnabled() ? Color.rgb(165, 25, 34) : Color.rgb(70, 78, 90)));
-        floatingView.setOnClickListener(v -> {
-            boolean enabled = !isMasterEnabled();
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_MASTER, enabled).apply();
-            if (!enabled) cancelPending();
-            updateFloatingAppearance();
-            setDiagnostic(enabled ? "เปิดระบบอัตโนมัติจากปุ่มลอย" : "ปิดระบบอัตโนมัติจากปุ่มลอย");
-        });
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
 
-        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+        floatingParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.END;
-        params.x = dp(12);
-        params.y = dp(110);
+        floatingParams.gravity = Gravity.TOP | Gravity.LEFT;
+
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        DisplayMetrics metrics = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getMetrics(metrics);
+        int defaultX = Math.max(dp(12), metrics.widthPixels - dp(58));
+        floatingParams.x = clamp(prefs.getInt("floating_x", defaultX), 0, Math.max(0, metrics.widthPixels - dp(48)));
+        floatingParams.y = clamp(prefs.getInt("floating_y", dp(110)), 0, Math.max(0, metrics.heightPixels - dp(48)));
+
+        floatingView.setOnTouchListener(this::handleFloatingTouch);
         try {
-            windowManager.addView(floatingView, params);
+            windowManager.addView(floatingView, floatingParams);
         } catch (Exception ignored) {
             floatingView = null;
+            floatingParams = null;
         }
+    }
+
+    private boolean handleFloatingTouch(View view, MotionEvent event) {
+        if (floatingParams == null || windowManager == null) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touchDownRawX = event.getRawX();
+                touchDownRawY = event.getRawY();
+                touchStartX = floatingParams.x;
+                touchStartY = floatingParams.y;
+                floatingDragged = false;
+                return true;
+
+            case MotionEvent.ACTION_MOVE:
+                float dx = event.getRawX() - touchDownRawX;
+                float dy = event.getRawY() - touchDownRawY;
+                if (!floatingDragged && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                    floatingDragged = true;
+                }
+                if (floatingDragged) {
+                    DisplayMetrics metrics = new DisplayMetrics();
+                    windowManager.getDefaultDisplay().getMetrics(metrics);
+                    int maxX = Math.max(0, metrics.widthPixels - view.getWidth());
+                    int maxY = Math.max(0, metrics.heightPixels - view.getHeight());
+                    floatingParams.x = clamp(touchStartX + Math.round(dx), 0, maxX);
+                    floatingParams.y = clamp(touchStartY + Math.round(dy), 0, maxY);
+                    try {
+                        windowManager.updateViewLayout(view, floatingParams);
+                    } catch (Exception ignored) { }
+                }
+                return true;
+
+            case MotionEvent.ACTION_UP:
+                if (floatingDragged) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putInt("floating_x", floatingParams.x)
+                            .putInt("floating_y", floatingParams.y)
+                            .apply();
+                } else {
+                    boolean enabled = !isMasterEnabled();
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_MASTER, enabled).apply();
+                    if (!enabled) cancelPending();
+                    updateFloatingAppearance();
+                    setDiagnostic(enabled ? "เปิดระบบอัตโนมัติจากปุ่มลอย" : "ปิดระบบอัตโนมัติจากปุ่มลอย");
+                }
+                return true;
+
+            case MotionEvent.ACTION_CANCEL:
+                floatingDragged = false;
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private void updateFloatingAppearance() {
@@ -517,6 +587,7 @@ public class NetflixPilotService extends AccessibilityService {
                 windowManager.removeView(floatingView);
             } catch (Exception ignored) { }
             floatingView = null;
+            floatingParams = null;
         }
     }
 
