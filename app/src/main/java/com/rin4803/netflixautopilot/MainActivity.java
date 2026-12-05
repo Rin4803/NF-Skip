@@ -19,6 +19,8 @@ import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "pilot_settings";
@@ -27,6 +29,7 @@ public class MainActivity extends Activity {
     private static final String KEY_NEXT = "next_episode";
     private static final String KEY_FLOATING = "floating_control";
     private static final String KEY_DIAGNOSTIC = "last_diagnostic";
+    private static final String KEY_NODE_SUMMARY = "last_node_summary";
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
 
@@ -130,6 +133,21 @@ public class MainActivity extends Activity {
             }
         });
         page.addView(openNetflix, buttonParams());
+
+        Button copyReport = makeButton("คัดลอกรายงานการตรวจจับ", Color.rgb(55, 65, 81));
+        copyReport.setOnClickListener(v -> {
+            String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
+            String nodes = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getString(KEY_NODE_SUMMARY, "ยังไม่มีรายการ Accessibility nodes");
+            String report = "NF-Skip diagnostic\\nล่าสุด: " + diagnostic + "\\n\\nNodes:\\n" + nodes;
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("NF-Skip diagnostic", report));
+                Toast.makeText(this, "คัดลอกรายงานแล้ว", Toast.LENGTH_SHORT).show();
+            }
+        });
+        page.addView(copyReport, buttonParams());
 
         TextView note = new TextView(this);
         note.setText("ความปลอดภัย: Auto Next ปิดไว้หลังอัปเดต ต้องเปิดเองเมื่อต้องการใช้ แอปจะไม่กดเพียงเพราะเห็นปุ่ม ต้องพบแถบเวลาเล่นที่เกิน 97% หรือข้อความนับถอยหลังตอนถัดไปก่อน และต้องเห็นเงื่อนไขต่อเนื่องอย่างน้อย 1.8 วินาที จากนั้นรออย่างน้อย 5 วินาทีและตรวจซ้ำก่อนกด หาก Netflix ไม่เปิดเผยข้อมูลช่วงท้าย แอปจะไม่กดข้ามตอน");
