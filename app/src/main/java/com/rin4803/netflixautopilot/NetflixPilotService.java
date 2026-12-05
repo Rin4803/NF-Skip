@@ -501,7 +501,7 @@ public class NetflixPilotService extends AccessibilityService {
                     return;
                 }
 
-                boolean accepted = clickMatchedNode(match);
+                boolean accepted = clickMatchedNode(match, action);
                 if (accepted) {
                     lastActionAt = System.currentTimeMillis();
                     if (action == ACTION_NEXT) {
@@ -525,7 +525,7 @@ public class NetflixPilotService extends AccessibilityService {
 
     // Click the labelled node, then its clickable parents; use a gesture only at the
     // centre of the exact matched label if Netflix's custom view rejects ACTION_CLICK.
-    private boolean clickMatchedNode(AccessibilityNodeInfo match) {
+    private boolean clickMatchedNode(AccessibilityNodeInfo match, int action) {
         Rect bounds = new Rect();
         match.getBoundsInScreen(bounds);
 
@@ -556,7 +556,17 @@ public class NetflixPilotService extends AccessibilityService {
             }
             @Override
             public void onCancelled(GestureDescription description) {
-                setDiagnostic("Android ยกเลิกการแตะปุ่ม");
+                if (action == ACTION_NEXT) {
+                    nextLatched = false;
+                    nextAbsentSince = 0L;
+                } else if (action == ACTION_SKIP) {
+                    skipLatched = false;
+                    skipAbsentSince = 0L;
+                }
+                setDiagnostic("Android ยกเลิกการแตะปุ่ม กำลังลองตรวจปุ่มอีกครั้ง");
+                if (monitoringNetflix && isMasterEnabled()) {
+                    handler.postDelayed(scanRunnable, 600L);
+                }
             }
         }, handler);
     }
