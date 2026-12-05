@@ -34,6 +34,7 @@ public class NetflixPilotService extends AccessibilityService {
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
     private static final String KEY_DIAGNOSTIC = "last_diagnostic";
+    private static final String KEY_NODE_SUMMARY = "last_node_summary";
 
     private static final int ACTION_NONE = 0;
     private static final int ACTION_SKIP = 1;
@@ -63,6 +64,8 @@ public class NetflixPilotService extends AccessibilityService {
     private Runnable pendingRunnable;
     private int pendingAction = ACTION_NONE;
     private long lastActionAt = 0L;
+    private long lastSnapshotAt = 0L;
+    private boolean monitoringNetflix = false;
 
     private long skipAbsentSince = 0L;
     private boolean skipLatched = false;
@@ -71,6 +74,13 @@ public class NetflixPilotService extends AccessibilityService {
     private boolean nextLatched = false;
 
     private final Runnable scanRunnable = this::scanCurrentWindow;
+    private final Runnable pollRunnable = new Runnable() {
+        @Override public void run() {
+            if (!monitoringNetflix) return;
+            scanCurrentWindow();
+            if (monitoringNetflix) handler.postDelayed(this, 850L);
+        }
+    };
 
     @Override
     protected void onServiceConnected() {
@@ -107,16 +117,17 @@ public class NetflixPilotService extends AccessibilityService {
         boolean fromNetflix = packageName != null && NETFLIX_PACKAGE.contentEquals(packageName);
 
         if (!fromNetflix) {
-            // Accessibility events from this app's own overlay/system controls must not
-            // make the Netflix overlay repeatedly disappear and reappear.
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     && !isNetflixWindowActive()) {
+                monitoringNetflix = false;
+                handler.removeCallbacks(pollRunnable);
                 cancelPending();
                 hideFloatingControl();
             }
             return;
         }
 
+        monitoringNetflix = true;
         if (isFloatingEnabled()) showFloatingControl();
         else hideFloatingControl();
 
@@ -128,7 +139,9 @@ public class NetflixPilotService extends AccessibilityService {
         }
 
         handler.removeCallbacks(scanRunnable);
-        handler.postDelayed(scanRunnable, 180L);
+        handler.postDelayed(scanRunnable, 120L);
+        handler.removeCallbacks(pollRunnable);
+        handler.postDelayed(pollRunnable, 250L);
     }
 
     private boolean isNetflixWindowActive() {
@@ -150,8 +163,15 @@ public class NetflixPilotService extends AccessibilityService {
         }
 
         try {
-            if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) return;
+            if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) {
+                setDiagnostic("หน้าต่างที่อ่านได้ไม่ใช่ Netflix: " + String.valueOf(root.getPackageName()));
+                return;
+            }
             long now = System.currentTimeMillis();
+            if (now - lastSnapshotAt >= 1800L) {
+                lastSnapshotAt = now;
+                saveNodeSummary(root);
+            }
 
             AccessibilityNodeInfo skip = findMatchingNode(root, ACTION_SKIP);
             if (skip == null) {
@@ -224,7 +244,7 @@ public class NetflixPilotService extends AccessibilityService {
             }
 
             setDiagnostic("ยืนยันช่วงท้ายตอนแล้ว กำลังรอเวลาหน่วงและตรวจซ้ำ");
-            scheduleAction(ACTION_NEXT, Math.max(5000, getDelay(KEY_NEXT_DELAY, 5000)));
+            scheduleAction(ACTION_NEXT, Math.max(0, getDelay(KEY_NEXT_DELAY, 5000)));
         } finally {
             root.recycle();
         }
@@ -237,8 +257,7 @@ public class NetflixPilotService extends AccessibilityService {
     private AccessibilityNodeInfo findMatchingNode(AccessibilityNodeInfo node, int action, int depth, int[] visited) {
         if (node == null || depth > 26 || visited[0] > 4000) return null;
         visited[0]++;
-        if (node.isVisibleToUser()
-                && (matches(node.getText(), action) || matches(node.getContentDescription(), action))) {
+        if (node.isVisibleToUser() && matchesNode(node, action)) {
             return AccessibilityNodeInfo.obtain(node);
         }
 
@@ -252,12 +271,69 @@ public class NetflixPilotService extends AccessibilityService {
         return null;
     }
 
+    private boolean matchesNode(AccessibilityNodeInfo node, int action) {
+        if (matches(node.getText(), action) || matches(node.getContentDescription(), action)) return true;
+        if (node.getHintText() != null && matches(node.getHintText(), action)) return true;
+        if (android.os.Build.VERSION.SDK_INT >= 28
+                && node.getTooltipText() != null && matches(node.getTooltipText(), action)) return true;
+        if (android.os.Build.VERSION.SDK_INT >= 30
+                && node.getStateDescription() != null && matches(node.getStateDescription(), action)) return true;
+
+        String rawId = node.getViewIdResourceName();
+        if (rawId != null) {
+            String id = normalize(rawId.replace('_', ' ').replace('.', ' ').replace('-', ' '));
+            if (action == ACTION_SKIP && id.contains("skip")
+                    && (id.contains("intro") || id.contains("recap") || id.contains("credit"))) return true;
+            if (action == ACTION_NEXT && (id.contains("next episode") || id.contains("play next"))) return true;
+        }
+        return false;
+    }
+
+    private void saveNodeSummary(AccessibilityNodeInfo root) {
+        StringBuilder out = new StringBuilder();
+        appendNodeSummary(root, out, 0, new int[]{0});
+        String summary = out.length() == 0 ? "Netflix ไม่เปิดเผยข้อความ/คำอธิบายปุ่มใน Accessibility tree" : out.toString();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_NODE_SUMMARY, summary).apply();
+    }
+
+    private void appendNodeSummary(AccessibilityNodeInfo node, StringBuilder out, int depth, int[] count) {
+        if (node == null || depth > 28 || count[0] >= 250) return;
+        count[0]++;
+        if (node.isVisibleToUser()) {
+            String text = safeLabel(node.getText());
+            String desc = safeLabel(node.getContentDescription());
+            String hint = safeLabel(node.getHintText());
+            String id = safeLabel(node.getViewIdResourceName());
+            String tooltip = "";
+            if (android.os.Build.VERSION.SDK_INT >= 28) tooltip = safeLabel(node.getTooltipText());
+            String joined = (text + " " + desc + " " + hint + " " + id + " " + tooltip).trim();
+            if (!joined.isEmpty()) {
+                if (out.length() < 2200) {
+                    out.append("• ").append(joined).append(" [")
+                            .append(node.isClickable() ? "clickable" : "node").append("]\n");
+                }
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            appendNodeSummary(child, out, depth + 1, count);
+            child.recycle();
+        }
+    }
+
+    private String safeLabel(CharSequence value) {
+        if (value == null) return "";
+        String clean = value.toString().replaceAll("\\s+", " ").trim();
+        return clean.length() > 90 ? clean.substring(0, 90) : clean;
+    }
+
     private boolean matches(CharSequence raw, int action) {
         if (raw == null) return false;
         String value = normalize(raw);
         if (action == ACTION_SKIP) {
-            return value.equals("skip intro") || value.startsWith("skip intro ")
-                    || value.equals("skip recap") || value.startsWith("skip recap ")
+            return value.equals("skip intro") || value.startsWith("skip intro ") || value.contains("skip intro")
+                    || value.equals("skip recap") || value.startsWith("skip recap ") || value.contains("skip recap")
                     || value.equals("skip previously on")
                     || value.equals("ข้ามอินโทร") || value.startsWith("ข้ามอินโทร ")
                     || value.equals("ข้ามบทนำ") || value.equals("ข้ามสรุป")
@@ -266,9 +342,9 @@ public class NetflixPilotService extends AccessibilityService {
         if (action == ACTION_NEXT) {
             // These exact CTAs are only actionable after separate end-of-episode evidence.
             return value.equals("play next episode") || value.startsWith("play next episode ")
-                    || value.equals("next episode") || value.startsWith("next episode ")
-                    || value.equals("เล่นตอนถัดไป") || value.startsWith("เล่นตอนถัดไป ")
-                    || value.equals("เล่นตอนต่อไป") || value.startsWith("เล่นตอนต่อไป ")
+                    || value.equals("next episode") || value.startsWith("next episode ") || value.contains("next episode")
+                    || value.equals("เล่นตอนถัดไป") || value.startsWith("เล่นตอนถัดไป ") || value.contains("เล่นตอนถัดไป")
+                    || value.equals("เล่นตอนต่อไป") || value.startsWith("เล่นตอนต่อไป ") || value.contains("เล่นตอนต่อไป")
                     || value.equals("ตอนถัดไป") || value.equals("ตอนต่อไป");
         }
         return false;
