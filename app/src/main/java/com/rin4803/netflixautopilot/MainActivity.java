@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
         else statusText.setText("สถานะ: พร้อมทำงาน · รอเปิด Netflix");
         String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
-        statusText.append("\\n\\nตรวจจับล่าสุด: " + diagnostic);
+        statusText.append("\n\nตรวจจับล่าสุด: " + diagnostic);
     }
 
     private boolean isAccessibilityEnabled() {
