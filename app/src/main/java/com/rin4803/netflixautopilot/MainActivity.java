@@ -188,16 +188,14 @@ public class MainActivity extends Activity {
         diagnosticCard.addView(copyReport, buttonMatch());
         copyReport.setOnClickListener(v -> copyDiagnosticReport());
 
-        advancedButton.setOnClickListener(v -> togglePanel(advancedPanel, advancedButton,
-                "การตั้งค่าเพิ่มเติม", "การตั้งค่าเพิ่มเติม"));
-        diagnosticButton.setOnClickListener(v -> togglePanel(diagnosticPanel, diagnosticButton,
-                "รายงานการตรวจจับ", "รายงานการตรวจจับ"));
+        advancedButton.setOnClickListener(v -> togglePanel(advancedPanel, advancedButton, "การตั้งค่าเพิ่มเติม"));
+        diagnosticButton.setOnClickListener(v -> togglePanel(diagnosticPanel, diagnosticButton, "รายงานการตรวจจับ"));
 
         setContentView(scroll);
         refreshStatus();
     }
 
-    private void togglePanel(LinearLayout panel, Button button, String title, String ignored) {
+    private void togglePanel(LinearLayout panel, Button button, String title) {
         boolean show = panel.getVisibility() != View.VISIBLE;
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
         button.setText(title + (show ? "  −" : "  ＋"));
@@ -234,7 +232,7 @@ public class MainActivity extends Activity {
         }
         toggle.setOnCheckedChangeListener((buttonView, checked) -> {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(key, checked).apply();
-            if (KEY_MASTER.equals(key)) refreshStatus();
+            refreshStatus();
         });
         LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(-2, -2);
         switchParams.leftMargin = dp(10);
