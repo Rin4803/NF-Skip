@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
                     .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
             String nodes = getSharedPreferences(PREFS, MODE_PRIVATE)
                     .getString(KEY_NODE_SUMMARY, "ยังไม่มีรายการ Accessibility nodes");
-            String report = "NF-Skip diagnostic\\nล่าสุด: " + diagnostic + "\\n\\nNodes:\\n" + nodes;
+            String report = "NF-Skip diagnostic" + System.lineSeparator() + "ล่าสุด: " + diagnostic + System.lineSeparator() + System.lineSeparator() + "Nodes:" + System.lineSeparator() + nodes;
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (clipboard != null) {
                 clipboard.setPrimaryClip(ClipData.newPlainText("NF-Skip diagnostic", report));
