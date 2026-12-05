@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
 
         addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
         addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
-        addCheck(page, "กดเล่นตอนถัดไปอัตโนมัติ", KEY_NEXT, true);
+        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, true);
 
         addSectionTitle(page, "เวลาหน่วงก่อนกด");
         addDescription(page, "ตั้งเวลารอหลังตรวจพบปุ่ม ก่อนตรวจซ้ำและกดปุ่มที่ยังอยู่บนหน้าจอ");
@@ -104,7 +104,7 @@ public class MainActivity extends Activity {
         page.addView(openNetflix, buttonParams());
 
         TextView note = new TextView(this);
-        note.setText("หมายเหตุ: แอปจะกดเฉพาะปุ่มที่มีข้อความตรงกับ Skip Intro, Skip Recap หรือ Play Next Episode เท่านั้น หาก Netflix ไม่เปิดเผยปุ่มผ่าน Accessibility ระบบอาจตรวจไม่พบ");
+        note.setText("ความปลอดภัย: แอปจะไม่กด Next Episode เพียงเพราะเห็นปุ่ม ต้องพบแถบเวลาเล่นที่เกิน 97% หรือข้อความนับถอยหลังตอนถัดไปก่อน และต้องเห็นเงื่อนไขต่อเนื่องอย่างน้อย 1.8 วินาที จากนั้นรออย่างน้อย 5 วินาทีและตรวจซ้ำก่อนกด หาก Netflix ไม่เปิดเผยข้อมูลช่วงท้าย แอปจะไม่กดข้ามตอน");
         note.setTextColor(muted);
         note.setTextSize(12);
         note.setPadding(0, dp(17), 0, 0);
