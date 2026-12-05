@@ -84,8 +84,8 @@ public class NetflixPilotService extends AccessibilityService {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 2) {
-            prefs.edit().putBoolean(KEY_NEXT, false).putInt("safety_migration", 2).apply();
+        if (prefs.getInt("safety_migration", 0) < 3) {
+            prefs.edit().putBoolean(KEY_NEXT, false).putInt("safety_migration", 3).apply();
         }
     }
 
