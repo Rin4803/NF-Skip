@@ -21,6 +21,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "pilot_settings";
@@ -56,11 +59,10 @@ public class MainActivity extends Activity {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 3) {
-            // The previous version could trigger Next Episode too early. Require
-            // the user to opt in again after installing this safer version.
-            prefs.edit().putBoolean(KEY_NEXT, false)
-                    .putInt("safety_migration", 3)
+        if (prefs.getInt("safety_migration", 0) < 4) {
+            // Keep the user's Auto Next choice, but migrate its delay to immediate.
+            prefs.edit().putInt(KEY_NEXT_DELAY, 0)
+                    .putInt("safety_migration", 4)
                     .apply();
         }
     }
@@ -97,24 +99,33 @@ public class MainActivity extends Activity {
 
         addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
         addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
-        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, false);
+        addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เมื่อปุ่ม Netflix ปรากฏ)", KEY_NEXT, false);
         addCheck(page, "แสดงปุ่มลอย NF (ลากย้ายตำแหน่งได้)", KEY_FLOATING, false);
         addDescription(page, "ลากปุ่ม NF เพื่อย้ายตำแหน่งและปล่อยเพื่อบันทึก แตะหนึ่งครั้งเพื่อเปิดหรือปิดระบบอัตโนมัติ");
 
         addSectionTitle(page, "เวลาหน่วงก่อนกด");
-        addDescription(page, "ตั้งเวลารอหลังตรวจพบปุ่ม ก่อนตรวจซ้ำและกดปุ่มที่ยังอยู่บนหน้าจอ");
+        addDescription(page, "ตั้งเวลาหน่วงก่อนกดปุ่มตอนถัดไป หากเลือก “ทันที” ระบบจะกดทันทีที่พบปุ่ม Next ของ Netflix");
 
         addLabel(page, "ข้ามอินโทร");
         addDelaySpinner(page, new String[]{"ทันที", "1 วินาที", "2 วินาที", "3 วินาที"},
                 new int[]{0, 1000, 2000, 3000}, KEY_SKIP_DELAY, 0);
 
         addLabel(page, "เล่นตอนถัดไป");
-        addDelaySpinner(page, new String[]{"ทันที", "3 วินาที", "5 วินาที", "8 วินาที", "10 วินาที", "15 วินาที"},
-                new int[]{0, 3000, 5000, 8000, 10000, 15000}, KEY_NEXT_DELAY, 5000);
+        addDelaySpinner(page, new String[]{"ทันที", "1 วินาที", "3 วินาที", "5 วินาที", "8 วินาที", "10 วินาที", "15 วินาที"},
+                new int[]{0, 1000, 3000, 5000, 8000, 10000, 15000}, KEY_NEXT_DELAY, 0);
 
         Button accessibility = makeButton("เปิดการตั้งค่า Accessibility", accent);
         accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         page.addView(accessibility, buttonParams());
+
+        Button backgroundAccess = makeButton("อนุญาตให้ NF-Skip ทำงานเบื้องหลัง", Color.rgb(55, 65, 81));
+        backgroundAccess.setOnClickListener(v -> requestBackgroundRun());
+        page.addView(backgroundAccess, buttonParams());
+        addDescription(page, "บน vivo ให้เปิด Autostart และอนุญาต Background power consumption ของ NF-Skip ด้วย เพื่อไม่ให้ระบบประหยัดพลังงานหยุดบริการ");
+
+        Button appSettings = makeButton("เปิดหน้าตั้งค่าแอป / Autostart", Color.rgb(55, 65, 81));
+        appSettings.setOnClickListener(v -> openAppSettings());
+        page.addView(appSettings, buttonParams());
 
         Button openNetflix = makeButton("เปิด Netflix", Color.rgb(55, 65, 81));
         openNetflix.setOnClickListener(v -> {
@@ -150,7 +161,7 @@ public class MainActivity extends Activity {
         page.addView(copyReport, buttonParams());
 
         TextView note = new TextView(this);
-        note.setText("ความปลอดภัย: Auto Next ปิดไว้หลังอัปเดต ต้องเปิดเองเมื่อต้องการใช้ แอปจะไม่กดเพียงเพราะเห็นปุ่ม ต้องพบแถบเวลาเล่นที่เกิน 97% หรือข้อความนับถอยหลังตอนถัดไปก่อน และต้องเห็นเงื่อนไขต่อเนื่องอย่างน้อย 1.8 วินาที จากนั้นรออย่างน้อย 5 วินาทีและตรวจซ้ำก่อนกด หาก Netflix ไม่เปิดเผยข้อมูลช่วงท้าย แอปจะไม่กดข้ามตอน");
+        note.setText("Auto Next จะกดทันทีเมื่อพบปุ่มตอนถัดไปที่ Netflix แสดงอยู่ และตรวจซ้ำว่าปุ่มยังอยู่ก่อนแตะ หากต้องการใช้งานให้เปิด “เล่นตอนถัดไปอัตโนมัติ” ด้วย\n\nการป้องกันแอปถูกปิด: อนุญาตการทำงานเบื้องหลังในหน้านี้ และบน vivo เปิด Autostart + Background power consumption ให้ NF-Skip ด้วย การปิดหน้าต่าง NF-Skip ไม่จำเป็นต้องเปิดแอปค้างไว้ แต่ Android ยังต้องอนุญาต Accessibility Service อยู่");
         note.setTextColor(muted);
         note.setTextSize(12);
         note.setPadding(0, dp(17), 0, 0);
@@ -158,6 +169,36 @@ public class MainActivity extends Activity {
 
         setContentView(scroll);
         refreshStatus();
+    }
+
+    private void requestBackgroundRun() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+            if (power != null && power.isIgnoringBatteryOptimizations(getPackageName())) {
+                Toast.makeText(this, "NF-Skip ได้รับอนุญาตไม่ให้จำกัดแบตเตอรี่แล้ว", Toast.LENGTH_LONG).show();
+                openAppSettings();
+                return;
+            }
+            try {
+                Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                request.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(request);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Fall back to the normal app details page on vendor-modified Android.
+            }
+        }
+        openAppSettings();
+    }
+
+    private void openAppSettings() {
+        try {
+            Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            settings.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(settings);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "เปิดหน้าตั้งค่าแอปไม่สำเร็จ", Toast.LENGTH_LONG).show();
+        }
     }
 
     private CheckBox addCheck(LinearLayout parent, String label, String key, boolean defaultValue) {
@@ -262,6 +303,13 @@ public class MainActivity extends Activity {
         String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
         statusText.append("\n\nตรวจจับล่าสุด: " + diagnostic);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+            boolean unrestricted = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
+            statusText.append(unrestricted
+                    ? "\nแบตเตอรี่: อนุญาตทำงานเบื้องหลังแล้ว"
+                    : "\nแบตเตอรี่: ยังมีโอกาสถูกระบบหยุดทำงาน");
+        }
     }
 
     private boolean isAccessibilityEnabled() {
