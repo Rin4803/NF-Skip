@@ -287,6 +287,9 @@ public class NetflixPilotService extends AccessibilityService {
                 }
             }
 
+            if (isCreditsIndicator(node.getText()) || isCreditsIndicator(node.getContentDescription())) {
+                return true;
+            }
             if (timeTextShowsNearEnd(node.getText()) || timeTextShowsNearEnd(node.getContentDescription())) {
                 return true;
             }
@@ -303,6 +306,14 @@ public class NetflixPilotService extends AccessibilityService {
             if (found) return true;
         }
         return false;
+    }
+
+    private boolean isCreditsIndicator(CharSequence raw) {
+        if (raw == null) return false;
+        String value = normalize(raw);
+        return value.equals("skip credits") || value.startsWith("skip credits ")
+                || value.equals("end credits") || value.equals("credits")
+                || value.equals("ข้ามเครดิต") || value.equals("เครดิตท้ายเรื่อง");
     }
 
     private boolean timeTextShowsNearEnd(CharSequence raw) {
@@ -403,6 +414,7 @@ public class NetflixPilotService extends AccessibilityService {
         AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(match);
         match.recycle();
         for (int i = 0; current != null && i < 8; i++) {
+            if (bounds.isEmpty()) current.getBoundsInScreen(bounds);
             if (current.isEnabled() && current.isClickable()
                     && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 current.recycle();
