@@ -2,6 +2,7 @@ package com.rin4803.netflixautopilot;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -17,12 +18,15 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "pilot_settings";
     private static final String KEY_MASTER = "master_enabled";
     private static final String KEY_SKIP = "skip_intro";
     private static final String KEY_NEXT = "next_episode";
+    private static final String KEY_FLOATING = "floating_control";
+    private static final String KEY_DIAGNOSTIC = "last_diagnostic";
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
 
@@ -49,11 +53,11 @@ public class MainActivity extends Activity {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 2) {
+        if (prefs.getInt("safety_migration", 0) < 3) {
             // The previous version could trigger Next Episode too early. Require
             // the user to opt in again after installing this safer version.
             prefs.edit().putBoolean(KEY_NEXT, false)
-                    .putInt("safety_migration", 2)
+                    .putInt("safety_migration", 3)
                     .apply();
         }
     }
@@ -91,6 +95,7 @@ public class MainActivity extends Activity {
         addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
         addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
         addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, false);
+        addCheck(page, "แสดงปุ่มลอย NF (ปิดไว้เพื่อไม่รบกวนวิดีโอ)", KEY_FLOATING, false);
 
         addSectionTitle(page, "เวลาหน่วงก่อนกด");
         addDescription(page, "ตั้งเวลารอหลังตรวจพบปุ่ม ก่อนตรวจซ้ำและกดปุ่มที่ยังอยู่บนหน้าจอ");
@@ -109,9 +114,19 @@ public class MainActivity extends Activity {
 
         Button openNetflix = makeButton("เปิด Netflix", Color.rgb(55, 65, 81));
         openNetflix.setOnClickListener(v -> {
-            Intent launch = getPackageManager().getLaunchIntentForPackage("com.netflix.mediaclient");
-            if (launch != null) startActivity(launch);
-            else statusText.setText("ไม่พบแอป Netflix ในเครื่องนี้");
+            try {
+                Intent launch = getPackageManager().getLaunchIntentForPackage("com.netflix.mediaclient");
+                if (launch == null) {
+                    statusText.setText("ไม่พบหน้าเปิดแอป Netflix ตรวจสอบว่าติดตั้ง Netflix อยู่หรือไม่");
+                    Toast.makeText(this, "ไม่พบแอป Netflix ในเครื่อง", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                launch.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(launch);
+            } catch (ActivityNotFoundException | SecurityException error) {
+                statusText.setText("เปิด Netflix ไม่สำเร็จ: " + error.getClass().getSimpleName());
+                Toast.makeText(this, "เปิด Netflix ไม่สำเร็จ", Toast.LENGTH_LONG).show();
+            }
         });
         page.addView(openNetflix, buttonParams());
 
@@ -225,6 +240,9 @@ public class MainActivity extends Activity {
         if (!enabled) statusText.setText("สถานะ: ยังไม่ได้เปิด Accessibility Service\nกดปุ่มด้านล่างเพื่อไปเปิดสิทธิ์ให้แอป");
         else if (!master) statusText.setText("สถานะ: Service พร้อมใช้งาน แต่ระบบอัตโนมัติปิดอยู่");
         else statusText.setText("สถานะ: พร้อมทำงาน · รอเปิด Netflix");
+        String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
+        statusText.append("\\n\\nตรวจจับล่าสุด: " + diagnostic);
     }
 
     private boolean isAccessibilityEnabled() {
