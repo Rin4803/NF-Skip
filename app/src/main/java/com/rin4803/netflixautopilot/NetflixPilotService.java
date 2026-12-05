@@ -58,6 +58,7 @@ public class NetflixPilotService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        applySafetyMigration();
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
             info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
@@ -70,6 +71,15 @@ public class NetflixPilotService extends AccessibilityService {
             setServiceInfo(info);
         }
         showFloatingControl();
+    }
+
+    private void applySafetyMigration() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getInt("safety_migration", 0) < 2) {
+            prefs.edit().putBoolean(KEY_NEXT, false)
+                    .putInt("safety_migration", 2)
+                    .apply();
+        }
     }
 
     @Override
