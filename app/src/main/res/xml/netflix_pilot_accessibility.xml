@@ -4,6 +4,7 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="120"
     android:canRetrieveWindowContent="true"
-    android:canPerformGestures="false"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
     android:description="@string/accessibility_description"
     android:settingsActivity="com.rin4803.netflixautopilot.MainActivity" />
