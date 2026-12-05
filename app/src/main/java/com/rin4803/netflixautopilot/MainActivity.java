@@ -95,7 +95,8 @@ public class MainActivity extends Activity {
         addCheck(page, "เปิดใช้งานระบบอัตโนมัติ", KEY_MASTER, true);
         addCheck(page, "ข้าม Skip Intro / Skip Recap", KEY_SKIP, true);
         addCheck(page, "เล่นตอนถัดไปอัตโนมัติ (เฉพาะช่วงท้ายตอน)", KEY_NEXT, false);
-        addCheck(page, "แสดงปุ่มลอย NF (ปิดไว้เพื่อไม่รบกวนวิดีโอ)", KEY_FLOATING, false);
+        addCheck(page, "แสดงปุ่มลอย NF (ลากย้ายตำแหน่งได้)", KEY_FLOATING, false);
+        addDescription(page, "ลากปุ่ม NF เพื่อย้ายตำแหน่งและปล่อยเพื่อบันทึก แตะหนึ่งครั้งเพื่อเปิดหรือปิดระบบอัตโนมัติ");
 
         addSectionTitle(page, "เวลาหน่วงก่อนกด");
         addDescription(page, "ตั้งเวลารอหลังตรวจพบปุ่ม ก่อนตรวจซ้ำและกดปุ่มที่ยังอยู่บนหน้าจอ");
