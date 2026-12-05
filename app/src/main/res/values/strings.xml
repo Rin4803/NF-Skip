@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">NF-Skip</string>
-    <string name="accessibility_description">Detects clearly labelled Skip Intro and Play Next Episode controls in Netflix and can press them automatically.</string>
+    <string name="accessibility_description">Finds Netflix Skip Intro and Play Next Episode controls, checks near-end evidence before auto-next, and clicks only labelled controls.</string>
 </resources>
