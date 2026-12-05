@@ -584,7 +584,7 @@ public class NetflixPilotService extends AccessibilityService {
             if (current.isEnabled() && current.isClickable()) {
                 if (isReasonableTapBounds(candidateBounds)) {
                     tapBounds.set(candidateBounds);
-                    if (action == ACTION_NEXT) {
+                    if (action == ACTION_NEXT && clickableFallback == null) {
                         clickableFallback = AccessibilityNodeInfo.obtain(current);
                     }
                 }
