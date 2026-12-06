@@ -285,25 +285,11 @@ public class NetflixPilotService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo obtainTikTokRoot() {
+        // Unlike Netflix's secure player view, TikTok must be the active foreground
+        // window before any swipe is allowed. Never scan a background TikTok window.
         AccessibilityNodeInfo active = getRootInActiveWindow();
-        if (active != null) {
-            if (isTikTokPackage(active.getPackageName())) return active;
-            active.recycle();
-        }
-
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows == null) return null;
-            for (AccessibilityWindowInfo window : windows) {
-                if (window == null) continue;
-                AccessibilityNodeInfo candidate = window.getRoot();
-                if (candidate == null) continue;
-                if (isTikTokPackage(candidate.getPackageName())) return candidate;
-                candidate.recycle();
-            }
-        } catch (RuntimeException ignored) {
-            // Some Android builds restrict window enumeration.
-        }
+        if (active != null && isTikTokPackage(active.getPackageName())) return active;
+        if (active != null) active.recycle();
         return null;
     }
 
