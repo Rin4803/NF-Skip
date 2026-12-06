@@ -439,7 +439,7 @@ public class MainActivity extends Activity {
         if (reconnectButton != null) {
             reconnectButton.setVisibility(accessibility && !serviceAlive ? View.VISIBLE : View.GONE);
             LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) reconnectButton.getLayoutParams();
-            params.topMargin = accessibility && !serviceAlive ? 0 : 0;
+            params.topMargin = dp(10);
             reconnectButton.setLayoutParams(params);
         }
         if (batteryButton != null) {
@@ -449,10 +449,10 @@ public class MainActivity extends Activity {
             batteryButton.setLayoutParams(params);
         }
         if (setupHelp != null) {
-            if (accessibility && batteryAllowed) {
-                setupHelp.setText("ตั้งค่าสิทธิ์หลักครบแล้ว หากระบบปิด Accessibility ภายหลัง ปุ่มเปิดสิทธิ์จะกลับมาแสดงที่นี่");
-            } else if (accessibility && !serviceAlive) {
+            if (accessibility && !serviceAlive) {
                 setupHelp.setText("สิทธิ์เปิดอยู่ แต่ Service ไม่ตอบสนอง ลองรีสตาร์ต Accessibility");
+            } else if (accessibility && batteryAllowed) {
+                setupHelp.setText("ตั้งค่าสิทธิ์หลักครบแล้ว หากระบบปิด Accessibility ภายหลัง ปุ่มเปิดสิทธิ์จะกลับมาแสดงที่นี่");
             } else if (accessibility) {
                 setupHelp.setText("Accessibility เปิดแล้ว เหลืออนุญาตการทำงานเบื้องหลัง");
             } else if (batteryAllowed) {
