@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private Button advancedButton;
     private Button diagnosticButton;
     private Button accessibilityButton;
+    private Button reconnectButton;
     private Button batteryButton;
     private TextView setupHelp;
 
@@ -133,6 +134,12 @@ public class MainActivity extends Activity {
         accessibilityButton = makeButton("เปิดสิทธิ์ Accessibility", RED);
         accessibilityButton.setOnClickListener(v -> openAccessibilitySettings());
         quickCard.addView(accessibilityButton, buttonMatch());
+
+        reconnectButton = makeButton("รีสตาร์ต Accessibility", CARD_ALT);
+        reconnectButton.setOnClickListener(v -> openAccessibilitySettings());
+        LinearLayout.LayoutParams reconnectParams = buttonMatch();
+        reconnectParams.topMargin = dp(10);
+        quickCard.addView(reconnectButton, reconnectParams);
 
         batteryButton = makeButton("อนุญาตทำงานเบื้องหลัง", CARD_ALT);
         batteryButton.setOnClickListener(v -> requestBackgroundRun());
@@ -429,15 +436,23 @@ public class MainActivity extends Activity {
         if (accessibilityButton != null) {
             accessibilityButton.setVisibility(accessibility ? View.GONE : View.VISIBLE);
         }
+        if (reconnectButton != null) {
+            reconnectButton.setVisibility(accessibility && !serviceAlive ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) reconnectButton.getLayoutParams();
+            params.topMargin = accessibility && !serviceAlive ? 0 : 0;
+            reconnectButton.setLayoutParams(params);
+        }
         if (batteryButton != null) {
             batteryButton.setVisibility(batteryAllowed ? View.GONE : View.VISIBLE);
             LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) batteryButton.getLayoutParams();
-            params.topMargin = accessibility || batteryAllowed ? 0 : dp(10);
+            params.topMargin = (accessibility && !serviceAlive) || batteryAllowed ? dp(10) : dp(10);
             batteryButton.setLayoutParams(params);
         }
         if (setupHelp != null) {
             if (accessibility && batteryAllowed) {
                 setupHelp.setText("ตั้งค่าสิทธิ์หลักครบแล้ว หากระบบปิด Accessibility ภายหลัง ปุ่มเปิดสิทธิ์จะกลับมาแสดงที่นี่");
+            } else if (accessibility && !serviceAlive) {
+                setupHelp.setText("สิทธิ์เปิดอยู่ แต่ Service ไม่ตอบสนอง ลองรีสตาร์ต Accessibility");
             } else if (accessibility) {
                 setupHelp.setText("Accessibility เปิดแล้ว เหลืออนุญาตการทำงานเบื้องหลัง");
             } else if (batteryAllowed) {
