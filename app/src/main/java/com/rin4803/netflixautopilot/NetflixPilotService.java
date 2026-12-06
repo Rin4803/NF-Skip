@@ -476,9 +476,8 @@ public class NetflixPilotService extends AccessibilityService {
         }
 
         long adAge = now - tiktokAdFirstSeenAt;
-        boolean skipReady = containsTikTokSkipReadyLabel(root, 0, new int[]{0});
-        boolean ready = (skipReady && adAge >= 1200L) || adAge >= TIKTOK_AD_SETTLE_MS;
-        if (!ready) {
+        // Always wait through the full five-second ad countdown plus a small safety margin.
+        if (adAge < TIKTOK_AD_SETTLE_MS) {
             setTikTokDiagnostic("พบโฆษณา TikTok แล้ว กำลังรอช่วงนับถอยหลังประมาณ 5 วินาที");
             return;
         }
@@ -523,34 +522,6 @@ public class NetflixPilotService extends AccessibilityService {
                 || value.equals("ได้รับการสนับสนุน")
                 || value.startsWith("ได้รับการสนับสนุน ")
                 || value.startsWith("สนับสนุนโดย");
-    }
-
-    private boolean containsTikTokSkipReadyLabel(AccessibilityNodeInfo node, int depth, int[] visited) {
-        if (node == null || depth > 28 || visited[0] > 4500) return false;
-        visited[0]++;
-        if (node.isVisibleToUser() && node.isEnabled()) {
-            if (isTikTokSkipReadyLabel(node.getText())
-                    || isTikTokSkipReadyLabel(node.getContentDescription())) return true;
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child == null) continue;
-            boolean found = containsTikTokSkipReadyLabel(child, depth + 1, visited);
-            child.recycle();
-            if (found) return true;
-        }
-        return false;
-    }
-
-    private boolean isTikTokSkipReadyLabel(CharSequence raw) {
-        if (raw == null) return false;
-        String value = normalize(raw);
-        return value.equals("skip")
-                || value.equals("skip ad")
-                || value.equals("skip ads")
-                || value.equals("ข้าม")
-                || value.equals("ข้ามโฆษณา")
-                || value.equals("ข้ามโฆษณาได้");
     }
 
     private void saveTikTokNodeSummary(AccessibilityNodeInfo root) {
