@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">NF-Skip</string>
-    <string name="accessibility_description">Finds Netflix Skip Intro and Play Next Episode controls, checks near-end evidence before auto-next, and clicks only labelled controls.</string>
+    <string name="accessibility_description">Finds Netflix playback controls and TikTok ad labels, checks the ad state before swiping to the next TikTok clip.</string>
 </resources>
