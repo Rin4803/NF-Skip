@@ -125,7 +125,7 @@ public class MainActivity extends Activity {
         addDivider(mainCard);
         addSwitchRow(mainCard, "ข้ามตอนต้น", "กด Skip Intro / Skip Recap ให้อัตโนมัติ", KEY_SKIP, true);
         addDivider(mainCard);
-        addSwitchRow(mainCard, "เล่นตอนถัดไปทันที", "แตะปุ่มตอนถัดไปทันทีที่ Netflix แสดงขึ้นมา", KEY_NEXT, true);
+        addSwitchRow(mainCard, "เล่นตอนถัดไปอัตโนมัติ", "กดเฉพาะช่วงท้ายตอน เมื่อ Netflix แสดงปุ่มตอนถัดไป", KEY_NEXT, true);
 
         TextView quickHeader = sectionTitle("เริ่มใช้งาน");
         page.addView(quickHeader, topMargin(dp(20)));
