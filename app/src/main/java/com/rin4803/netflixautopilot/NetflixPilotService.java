@@ -8,6 +8,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -37,6 +38,8 @@ public class NetflixPilotService extends AccessibilityService {
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
     private static final String KEY_DIAGNOSTIC = "last_diagnostic";
     private static final String KEY_NODE_SUMMARY = "last_node_summary";
+    private static final String KEY_SERVICE_ACTIVE = "service_active";
+    private static final String KEY_SERVICE_HEARTBEAT = "service_heartbeat";
 
     private static final int ACTION_NONE = 0;
     private static final int ACTION_SKIP = 1;
@@ -56,6 +59,16 @@ public class NetflixPilotService extends AccessibilityService {
             "(?:remaining|time left|left|เหลือ)\\s*(\\d{1,2}):(\\d{2})");
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private static final long SERVICE_HEARTBEAT_INTERVAL_MS = 10000L;
+    private final Runnable serviceHeartbeatRunnable = new Runnable() {
+        @Override public void run() {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_SERVICE_ACTIVE, true)
+                    .putLong(KEY_SERVICE_HEARTBEAT, System.currentTimeMillis())
+                    .apply();
+            handler.postDelayed(this, SERVICE_HEARTBEAT_INTERVAL_MS);
+        }
+    };
     private WindowManager windowManager;
     private TextView floatingView;
     private WindowManager.LayoutParams floatingParams;
@@ -121,6 +134,12 @@ public class NetflixPilotService extends AccessibilityService {
                     | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
             setServiceInfo(info);
         }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_SERVICE_ACTIVE, true)
+                .putLong(KEY_SERVICE_HEARTBEAT, System.currentTimeMillis())
+                .apply();
+        handler.removeCallbacks(serviceHeartbeatRunnable);
+        handler.postDelayed(serviceHeartbeatRunnable, SERVICE_HEARTBEAT_INTERVAL_MS);
         setDiagnostic("Accessibility Service เชื่อมต่อแล้ว");
     }
 
@@ -817,12 +836,26 @@ public class NetflixPilotService extends AccessibilityService {
     }
 
     @Override
+    public boolean onUnbind(Intent intent) {
+        handler.removeCallbacks(serviceHeartbeatRunnable);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_SERVICE_ACTIVE, false)
+                .apply();
+        setDiagnostic("Accessibility Service ถูกยกเลิกการเชื่อมต่อ");
+        return super.onUnbind(intent);
+    }
+
+    @Override
     public void onInterrupt() {
         cancelPending();
     }
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(serviceHeartbeatRunnable);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_SERVICE_ACTIVE, false)
+                .apply();
         cancelPending();
         handler.removeCallbacks(scanRunnable);
         handler.removeCallbacks(inactiveWindowRunnable);
