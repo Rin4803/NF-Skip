@@ -29,10 +29,16 @@ import java.util.regex.Pattern;
 
 public class NetflixPilotService extends AccessibilityService {
     private static final String NETFLIX_PACKAGE = "com.netflix.mediaclient";
+    private static final String TIKTOK_PACKAGE = "com.zhiliaoapp.musically";
+    private static final String TIKTOK_LITE_PACKAGE = "com.zhiliaoapp.musically.go";
+    private static final String TIKTOK_LEGACY_PACKAGE = "com.ss.android.ugc.trill";
     private static final String PREFS = "pilot_settings";
     private static final String KEY_MASTER = "master_enabled";
     private static final String KEY_SKIP = "skip_intro";
     private static final String KEY_NEXT = "next_episode";
+    private static final String KEY_TIKTOK_AD_SWIPE = "tiktok_ad_swipe";
+    private static final String KEY_TIKTOK_DIAGNOSTIC = "last_tiktok_diagnostic";
+    private static final String KEY_TIKTOK_NODE_SUMMARY = "last_tiktok_node_summary";
     private static final String KEY_FLOATING = "floating_control";
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
@@ -52,6 +58,11 @@ public class NetflixPilotService extends AccessibilityService {
     private static final long NEXT_REARM_ABSENT_MS = 12000L;
     private static final long NEXT_RETRY_INTERVAL_MS = 420L;
     private static final int MAX_NEXT_TAP_ATTEMPTS = 5;
+    private static final long TIKTOK_AD_SETTLE_MS = 6500L;
+    private static final long TIKTOK_AD_CLEAR_MS = 1400L;
+    private static final long TIKTOK_SWIPE_RETRY_MS = 1800L;
+    private static final long TIKTOK_SWIPE_REARM_MS = 9000L;
+    private static final int MAX_TIKTOK_SWIPE_ATTEMPTS = 2;
 
     private static final Pattern TIME_PAIR = Pattern.compile(
             "(?<!\\d)(\\d{1,2}):(\\d{2})\\s*(?:/|\\bof\\b)\\s*(\\d{1,2}):(\\d{2})(?!\\d)");
@@ -83,16 +94,29 @@ public class NetflixPilotService extends AccessibilityService {
     private long lastActionAt = 0L;
     private long lastSnapshotAt = 0L;
     private boolean monitoringNetflix = false;
+    private boolean monitoringTikTok = false;
+    private long lastTikTokSnapshotAt = 0L;
+    private long tiktokAdFirstSeenAt = 0L;
+    private long tiktokAdAbsentSince = 0L;
+    private long tiktokLastSwipeAt = 0L;
+    private boolean tiktokSwipePending = false;
+    private boolean tiktokSwipeLatched = false;
+    private int tiktokSwipeAttempts = 0;
+
     private final Runnable inactiveWindowRunnable = new Runnable() {
         @Override public void run() {
-            if (!monitoringNetflix) return;
-            if (!isNetflixWindowActive()) {
+            if (!monitoringNetflix && !monitoringTikTok) return;
+            boolean netflixActive = isNetflixWindowActive();
+            boolean tiktokActive = isTikTokWindowActive();
+            if (!netflixActive && !tiktokActive) {
                 monitoringNetflix = false;
+                monitoringTikTok = false;
                 handler.removeCallbacks(pollRunnable);
                 handler.removeCallbacks(scanRunnable);
                 cancelPending();
+                resetTikTokAdState();
                 hideFloatingControl();
-                setDiagnostic("หยุดตรวจจับเมื่อออกจาก Netflix");
+                setDiagnostic("หยุดตรวจจับเมื่อออกจาก Netflix / TikTok");
             }
         }
     };
@@ -108,9 +132,11 @@ public class NetflixPilotService extends AccessibilityService {
     private final Runnable scanRunnable = this::scanCurrentWindow;
     private final Runnable pollRunnable = new Runnable() {
         @Override public void run() {
-            if (!monitoringNetflix) return;
+            if (!monitoringNetflix && !monitoringTikTok) return;
             scanCurrentWindow();
-            if (monitoringNetflix) handler.postDelayed(this, 220L);
+            if (monitoringNetflix || monitoringTikTok) {
+                handler.postDelayed(this, monitoringTikTok ? 260L : 220L);
+            }
         }
     };
 
@@ -145,11 +171,18 @@ public class NetflixPilotService extends AccessibilityService {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 6) {
+        int migration = prefs.getInt("safety_migration", 0);
+        if (migration < 6) {
             // Auto Next is now the requested primary feature; enable it once on upgrade.
             prefs.edit().putBoolean(KEY_NEXT, true)
                     .putInt(KEY_NEXT_DELAY, 0)
                     .putInt("safety_migration", 6)
+                    .apply();
+            migration = 6;
+        }
+        if (migration < 7) {
+            prefs.edit().putBoolean(KEY_TIKTOK_AD_SWIPE, true)
+                    .putInt("safety_migration", 7)
                     .apply();
         }
     }
@@ -159,11 +192,12 @@ public class NetflixPilotService extends AccessibilityService {
         if (event == null) return;
         CharSequence packageName = event.getPackageName();
         boolean fromNetflix = packageName != null && NETFLIX_PACKAGE.contentEquals(packageName);
+        boolean fromTikTok = isTikTokPackage(packageName);
 
-        if (!fromNetflix) {
-            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && monitoringNetflix) {
-                // Give Netflix a short grace period: transient Android/system windows
-                // must not permanently stop the polling loop.
+        if (!fromNetflix && !fromTikTok) {
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && (monitoringNetflix || monitoringTikTok)) {
+                // Give transient Android/system windows a grace period before stopping scans.
                 handler.removeCallbacks(inactiveWindowRunnable);
                 handler.postDelayed(inactiveWindowRunnable, 10000L);
             }
@@ -171,12 +205,25 @@ public class NetflixPilotService extends AccessibilityService {
         }
 
         handler.removeCallbacks(inactiveWindowRunnable);
-        monitoringNetflix = true;
-        if (isFloatingEnabled()) showFloatingControl();
-        else hideFloatingControl();
+        if (fromTikTok) {
+            if (!monitoringTikTok) {
+                cancelPending();
+                resetTikTokAdState();
+            }
+            monitoringTikTok = true;
+            monitoringNetflix = false;
+            hideFloatingControl();
+        } else {
+            if (monitoringTikTok) resetTikTokAdState();
+            monitoringTikTok = false;
+            monitoringNetflix = true;
+            if (isFloatingEnabled()) showFloatingControl();
+            else hideFloatingControl();
+        }
 
         if (!isMasterEnabled()) {
             cancelPending();
+            resetTikTokAdState();
             updateFloatingAppearance();
             setDiagnostic("ระบบอัตโนมัติปิดอยู่");
             return;
@@ -188,8 +235,22 @@ public class NetflixPilotService extends AccessibilityService {
         handler.postDelayed(pollRunnable, 100L);
     }
 
+    private boolean isTikTokPackage(CharSequence packageName) {
+        if (packageName == null) return false;
+        return TIKTOK_PACKAGE.contentEquals(packageName)
+                || TIKTOK_LITE_PACKAGE.contentEquals(packageName)
+                || TIKTOK_LEGACY_PACKAGE.contentEquals(packageName);
+    }
+
     private boolean isNetflixWindowActive() {
         AccessibilityNodeInfo root = obtainNetflixRoot();
+        if (root == null) return false;
+        root.recycle();
+        return true;
+    }
+
+    private boolean isTikTokWindowActive() {
+        AccessibilityNodeInfo root = obtainTikTokRoot();
         if (root == null) return false;
         root.recycle();
         return true;
@@ -223,8 +284,50 @@ public class NetflixPilotService extends AccessibilityService {
         return null;
     }
 
+    private AccessibilityNodeInfo obtainTikTokRoot() {
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active != null) {
+            if (isTikTokPackage(active.getPackageName())) return active;
+            active.recycle();
+        }
+
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null) return null;
+            for (AccessibilityWindowInfo window : windows) {
+                if (window == null) continue;
+                AccessibilityNodeInfo candidate = window.getRoot();
+                if (candidate == null) continue;
+                if (isTikTokPackage(candidate.getPackageName())) return candidate;
+                candidate.recycle();
+            }
+        } catch (RuntimeException ignored) {
+            // Some Android builds restrict window enumeration.
+        }
+        return null;
+    }
+
     private void scanCurrentWindow() {
-        if (!isMasterEnabled()) return;
+        if (!isMasterEnabled()) {
+            resetTikTokAdState();
+            return;
+        }
+
+        if (monitoringTikTok) {
+            AccessibilityNodeInfo tiktokRoot = obtainTikTokRoot();
+            if (tiktokRoot == null) {
+                setTikTokDiagnostic("กำลังรอหน้าต่าง TikTok");
+                return;
+            }
+            try {
+                scanTikTokWindow(tiktokRoot);
+            } finally {
+                tiktokRoot.recycle();
+            }
+            return;
+        }
+
+        if (!monitoringNetflix) return;
         AccessibilityNodeInfo root = obtainNetflixRoot();
         if (root == null) {
             setDiagnostic("อ่านหน้าต่าง Netflix ไม่ได้");
@@ -331,6 +434,227 @@ public class NetflixPilotService extends AccessibilityService {
             scheduleAction(ACTION_NEXT, Math.max(0, getDelay(KEY_NEXT_DELAY, 0)));
         } finally {
             root.recycle();
+        }
+    }
+
+    private void scanTikTokWindow(AccessibilityNodeInfo root) {
+        if (root.getPackageName() == null || !isTikTokPackage(root.getPackageName())) return;
+
+        long now = System.currentTimeMillis();
+        if (now - lastTikTokSnapshotAt >= 1200L) {
+            lastTikTokSnapshotAt = now;
+            saveTikTokNodeSummary(root);
+        }
+
+        if (!isFeatureEnabled(KEY_TIKTOK_AD_SWIPE, true)) {
+            resetTikTokAdState();
+            setTikTokDiagnostic("ปิดการปัดข้ามโฆษณา TikTok อยู่");
+            return;
+        }
+
+        boolean adMarkerVisible = containsTikTokAdMarker(root, 0, new int[]{0});
+        if (!adMarkerVisible) {
+            if (tiktokAdFirstSeenAt != 0L) {
+                if (tiktokAdAbsentSince == 0L) tiktokAdAbsentSince = now;
+                if (now - tiktokAdAbsentSince >= TIKTOK_AD_CLEAR_MS) {
+                    resetTikTokAdState();
+                    setTikTokDiagnostic("ไม่พบป้ายโฆษณา TikTok แล้ว");
+                }
+            }
+            return;
+        }
+
+        tiktokAdAbsentSince = 0L;
+        if (tiktokAdFirstSeenAt == 0L) {
+            tiktokAdFirstSeenAt = now;
+            tiktokSwipeAttempts = 0;
+            tiktokSwipeLatched = false;
+            tiktokLastSwipeAt = 0L;
+            setTikTokDiagnostic("พบป้ายโฆษณา TikTok กำลังรอให้ข้ามได้");
+        }
+
+        if (tiktokSwipePending) return;
+
+        if (tiktokSwipeLatched) {
+            if (now - tiktokLastSwipeAt >= TIKTOK_SWIPE_REARM_MS
+                    && tiktokSwipeAttempts < MAX_TIKTOK_SWIPE_ATTEMPTS) {
+                tiktokSwipeLatched = false;
+            } else {
+                return;
+            }
+        }
+
+        if (tiktokSwipeAttempts >= MAX_TIKTOK_SWIPE_ATTEMPTS) {
+            setTikTokDiagnostic("ลองปัดโฆษณาแล้ว แต่หน้าจอยังไม่เปลี่ยน");
+            return;
+        }
+
+        long adAge = now - tiktokAdFirstSeenAt;
+        boolean skipReady = containsTikTokSkipReadyLabel(root, 0, new int[]{0});
+        boolean ready = (skipReady && adAge >= 1200L) || adAge >= TIKTOK_AD_SETTLE_MS;
+        if (!ready) {
+            setTikTokDiagnostic("พบโฆษณา TikTok แล้ว กำลังรอช่วงนับถอยหลังประมาณ 5 วินาที");
+            return;
+        }
+
+        if (tiktokLastSwipeAt > 0L && now - tiktokLastSwipeAt < TIKTOK_SWIPE_RETRY_MS) return;
+        dispatchTikTokSwipe();
+    }
+
+    private boolean containsTikTokAdMarker(AccessibilityNodeInfo node, int depth, int[] visited) {
+        if (node == null || depth > 28 || visited[0] > 4500) return false;
+        visited[0]++;
+        if (node.isVisibleToUser()) {
+            if (isTikTokAdMarker(node.getText())
+                    || isTikTokAdMarker(node.getContentDescription())
+                    || isTikTokAdMarker(node.getHintText())) return true;
+            if (android.os.Build.VERSION.SDK_INT >= 30
+                    && isTikTokAdMarker(node.getStateDescription())) return true;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            boolean found = containsTikTokAdMarker(child, depth + 1, visited);
+            child.recycle();
+            if (found) return true;
+        }
+        return false;
+    }
+
+    private boolean isTikTokAdMarker(CharSequence raw) {
+        if (raw == null) return false;
+        String value = normalize(raw);
+        return value.equals("sponsored")
+                || value.startsWith("sponsored ")
+                || value.equals("promoted")
+                || value.startsWith("promoted ")
+                || value.equals("advertisement")
+                || value.equals("ad")
+                || value.equals("paid partnership")
+                || value.equals("โฆษณา")
+                || value.startsWith("โฆษณา ")
+                || value.startsWith("โฆษณาโดย")
+                || value.equals("ได้รับการสนับสนุน")
+                || value.startsWith("ได้รับการสนับสนุน ")
+                || value.startsWith("สนับสนุนโดย");
+    }
+
+    private boolean containsTikTokSkipReadyLabel(AccessibilityNodeInfo node, int depth, int[] visited) {
+        if (node == null || depth > 28 || visited[0] > 4500) return false;
+        visited[0]++;
+        if (node.isVisibleToUser() && node.isEnabled()) {
+            if (isTikTokSkipReadyLabel(node.getText())
+                    || isTikTokSkipReadyLabel(node.getContentDescription())) return true;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            boolean found = containsTikTokSkipReadyLabel(child, depth + 1, visited);
+            child.recycle();
+            if (found) return true;
+        }
+        return false;
+    }
+
+    private boolean isTikTokSkipReadyLabel(CharSequence raw) {
+        if (raw == null) return false;
+        String value = normalize(raw);
+        return value.equals("skip")
+                || value.equals("skip ad")
+                || value.equals("skip ads")
+                || value.equals("ข้าม")
+                || value.equals("ข้ามโฆษณา")
+                || value.equals("ข้ามโฆษณาได้");
+    }
+
+    private void saveTikTokNodeSummary(AccessibilityNodeInfo root) {
+        StringBuilder out = new StringBuilder();
+        appendNodeSummary(root, out, 0, new int[]{0});
+        String summary = out.length() == 0
+                ? "TikTok ไม่เปิดเผยข้อความ/คำอธิบายปุ่มใน Accessibility tree"
+                : out.toString();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_TIKTOK_NODE_SUMMARY, summary)
+                .apply();
+    }
+
+    private void setTikTokDiagnostic(String message) {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!message.equals(prefs.getString(KEY_TIKTOK_DIAGNOSTIC, ""))) {
+            prefs.edit().putString(KEY_TIKTOK_DIAGNOSTIC, message).apply();
+        }
+        setDiagnostic(message);
+    }
+
+    private void resetTikTokAdState() {
+        tiktokAdFirstSeenAt = 0L;
+        tiktokAdAbsentSince = 0L;
+        tiktokLastSwipeAt = 0L;
+        tiktokSwipePending = false;
+        tiktokSwipeLatched = false;
+        tiktokSwipeAttempts = 0;
+    }
+
+    private void dispatchTikTokSwipe() {
+        if (tiktokSwipePending || !monitoringTikTok || !isMasterEnabled()
+                || !isFeatureEnabled(KEY_TIKTOK_AD_SWIPE, true)) return;
+
+        WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (wm == null) {
+            setTikTokDiagnostic("ไม่สามารถอ่านขนาดหน้าจอเพื่อปัด TikTok ได้");
+            return;
+        }
+
+        DisplayMetrics metrics = new DisplayMetrics();
+        wm.getDefaultDisplay().getMetrics(metrics);
+        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) {
+            setTikTokDiagnostic("ไม่สามารถอ่านขนาดหน้าจอเพื่อปัด TikTok ได้");
+            return;
+        }
+
+        float x = metrics.widthPixels * 0.5f;
+        float startY = metrics.heightPixels * 0.82f;
+        float endY = metrics.heightPixels * 0.22f;
+        Path path = new Path();
+        path.moveTo(x, startY);
+        path.lineTo(x, endY);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 280))
+                .build();
+
+        tiktokSwipePending = true;
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription description) {
+                tiktokSwipePending = false;
+                tiktokSwipeLatched = true;
+                tiktokSwipeAttempts++;
+                tiktokLastSwipeAt = System.currentTimeMillis();
+                setTikTokDiagnostic("ปัดขึ้นข้ามโฆษณา TikTok แล้ว");
+                if (monitoringTikTok && isMasterEnabled()) {
+                    handler.postDelayed(scanRunnable, 450L);
+                }
+            }
+
+            @Override
+            public void onCancelled(GestureDescription description) {
+                tiktokSwipePending = false;
+                tiktokSwipeAttempts++;
+                tiktokLastSwipeAt = System.currentTimeMillis();
+                tiktokSwipeLatched = false;
+                setTikTokDiagnostic("Android ยกเลิกการปัดหน้าจอ TikTok จะลองอีกครั้ง");
+                if (monitoringTikTok && isMasterEnabled()) {
+                    handler.postDelayed(scanRunnable, 900L);
+                }
+            }
+        }, handler);
+
+        if (!dispatched) {
+            tiktokSwipePending = false;
+            tiktokSwipeAttempts++;
+            tiktokLastSwipeAt = System.currentTimeMillis();
+            tiktokSwipeLatched = false;
+            setTikTokDiagnostic("ส่งคำสั่งปัด TikTok ไม่สำเร็จ");
         }
     }
 
@@ -876,7 +1200,9 @@ public class NetflixPilotService extends AccessibilityService {
                 .apply();
         cancelPending();
         handler.removeCallbacks(scanRunnable);
+        handler.removeCallbacks(pollRunnable);
         handler.removeCallbacks(inactiveWindowRunnable);
+        resetTikTokAdState();
         hideFloatingControl();
         super.onDestroy();
     }
