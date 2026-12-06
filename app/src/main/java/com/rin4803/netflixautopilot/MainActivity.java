@@ -31,6 +31,9 @@ public class MainActivity extends Activity {
     private static final String KEY_MASTER = "master_enabled";
     private static final String KEY_SKIP = "skip_intro";
     private static final String KEY_NEXT = "next_episode";
+    private static final String KEY_TIKTOK_AD_SWIPE = "tiktok_ad_swipe";
+    private static final String KEY_TIKTOK_DIAGNOSTIC = "last_tiktok_diagnostic";
+    private static final String KEY_TIKTOK_NODE_SUMMARY = "last_tiktok_node_summary";
     private static final String KEY_FLOATING = "floating_control";
     private static final String KEY_DIAGNOSTIC = "last_diagnostic";
     private static final String KEY_NODE_SUMMARY = "last_node_summary";
@@ -82,10 +85,17 @@ public class MainActivity extends Activity {
 
     private void applySafetyMigration() {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt("safety_migration", 0) < 6) {
+        int migration = prefs.getInt("safety_migration", 0);
+        if (migration < 6) {
             prefs.edit().putBoolean(KEY_NEXT, true)
                     .putInt(KEY_NEXT_DELAY, 0)
                     .putInt("safety_migration", 6)
+                    .apply();
+            migration = 6;
+        }
+        if (migration < 7) {
+            prefs.edit().putBoolean(KEY_TIKTOK_AD_SWIPE, true)
+                    .putInt("safety_migration", 7)
                     .apply();
         }
     }
@@ -103,7 +113,7 @@ public class MainActivity extends Activity {
         TextView brand = text("NF-SKIP", 28, WHITE, true);
         page.addView(brand);
 
-        TextView subtitle = text("ตัวช่วยข้ามอินโทรและไปตอนถัดไปบน Netflix", 13, MUTED, false);
+        TextView subtitle = text("ตัวช่วย Netflix และปัดข้ามโฆษณา TikTok", 13, MUTED, false);
         LinearLayout.LayoutParams subtitleParams = wrap();
         subtitleParams.topMargin = dp(4);
         subtitleParams.bottomMargin = dp(18);
@@ -126,6 +136,8 @@ public class MainActivity extends Activity {
         addSwitchRow(mainCard, "ข้ามตอนต้น", "กด Skip Intro / Skip Recap ให้อัตโนมัติ", KEY_SKIP, true);
         addDivider(mainCard);
         addSwitchRow(mainCard, "เล่นตอนถัดไปอัตโนมัติ", "กดเฉพาะช่วงท้ายตอน เมื่อ Netflix แสดงปุ่มตอนถัดไป", KEY_NEXT, true);
+        addDivider(mainCard);
+        addSwitchRow(mainCard, "ปัดข้ามโฆษณา TikTok", "รอป้ายโฆษณาและช่วงข้ามได้ แล้วปัดขึ้นไปคลิปถัดไป", KEY_TIKTOK_AD_SWIPE, true);
 
         TextView quickHeader = sectionTitle("เริ่มใช้งาน");
         page.addView(quickHeader, topMargin(dp(20)));
@@ -340,9 +352,16 @@ public class MainActivity extends Activity {
                 .getString(KEY_DIAGNOSTIC, "ยังไม่มีข้อมูลการตรวจจับ");
         String nodes = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(KEY_NODE_SUMMARY, "ยังไม่มีรายการ Accessibility nodes");
+        String tiktokDiagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_TIKTOK_DIAGNOSTIC, "ยังไม่มีข้อมูล TikTok");
+        String tiktokNodes = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_TIKTOK_NODE_SUMMARY, "ยังไม่มีรายการ TikTok Accessibility nodes");
         String report = "NF-Skip diagnostic" + System.lineSeparator()
                 + "Latest: " + diagnostic + System.lineSeparator()
-                + System.lineSeparator() + "Netflix Accessibility nodes:" + System.lineSeparator() + nodes;
+                + System.lineSeparator() + "Netflix Accessibility nodes:" + System.lineSeparator() + nodes
+                + System.lineSeparator() + System.lineSeparator() + "TikTok latest: " + tiktokDiagnostic
+                + System.lineSeparator() + System.lineSeparator() + "TikTok Accessibility nodes:"
+                + System.lineSeparator() + tiktokNodes;
         ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText("NF-Skip diagnostic", report));
@@ -465,6 +484,7 @@ public class MainActivity extends Activity {
         boolean master = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_MASTER, true);
         boolean skip = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_SKIP, true);
         boolean next = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_NEXT, false);
+        boolean tiktokSwipe = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_TIKTOK_AD_SWIPE, true);
 
         if (!accessibility) {
             statusTitle.setText("ต้องเปิดสิทธิ์ Accessibility");
@@ -482,7 +502,8 @@ public class MainActivity extends Activity {
 
         StringBuilder detail = new StringBuilder();
         detail.append("ข้ามอินโทร: ").append(skip ? "เปิด" : "ปิด")
-                .append("  ·  เล่นตอนถัดไป: ").append(next ? "เปิด" : "ปิด");
+                .append("  ·  เล่นตอนถัดไป: ").append(next ? "เปิด" : "ปิด")
+                .append("\nปัดข้ามโฆษณา TikTok: ").append(tiktokSwipe ? "เปิด" : "ปิด");
         String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(KEY_DIAGNOSTIC, "รอเปิด Netflix");
         detail.append("\nตรวจจับล่าสุด: ").append(diagnostic);
