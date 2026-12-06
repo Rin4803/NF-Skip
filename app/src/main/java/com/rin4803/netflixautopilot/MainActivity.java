@@ -36,6 +36,8 @@ public class MainActivity extends Activity {
     private static final String KEY_NODE_SUMMARY = "last_node_summary";
     private static final String KEY_NEXT_DELAY = "next_delay_ms";
     private static final String KEY_SKIP_DELAY = "skip_delay_ms";
+    private static final String KEY_SERVICE_ACTIVE = "service_active";
+    private static final String KEY_SERVICE_HEARTBEAT = "service_heartbeat";
 
     private static final int BG = Color.rgb(13, 17, 27);
     private static final int CARD = Color.rgb(25, 33, 47);
@@ -51,6 +53,9 @@ public class MainActivity extends Activity {
     private LinearLayout diagnosticPanel;
     private Button advancedButton;
     private Button diagnosticButton;
+    private Button accessibilityButton;
+    private Button batteryButton;
+    private TextView setupHelp;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +71,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshStatus();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) refreshStatus();
     }
 
     private void applySafetyMigration() {
@@ -119,15 +130,15 @@ public class MainActivity extends Activity {
         page.addView(quickHeader, topMargin(dp(20)));
 
         LinearLayout quickCard = card(page, CARD);
-        Button accessibility = makeButton("①  เปิดสิทธิ์ Accessibility", RED);
-        accessibility.setOnClickListener(v -> openAccessibilitySettings());
-        quickCard.addView(accessibility, buttonMatch());
+        accessibilityButton = makeButton("เปิดสิทธิ์ Accessibility", RED);
+        accessibilityButton.setOnClickListener(v -> openAccessibilitySettings());
+        quickCard.addView(accessibilityButton, buttonMatch());
 
-        Button battery = makeButton("②  อนุญาตทำงานเบื้องหลัง", CARD_ALT);
-        battery.setOnClickListener(v -> requestBackgroundRun());
+        batteryButton = makeButton("อนุญาตทำงานเบื้องหลัง", CARD_ALT);
+        batteryButton.setOnClickListener(v -> requestBackgroundRun());
         LinearLayout.LayoutParams batteryParams = buttonMatch();
         batteryParams.topMargin = dp(10);
-        quickCard.addView(battery, batteryParams);
+        quickCard.addView(batteryButton, batteryParams);
 
         Button netflix = makeButton("เปิด Netflix", CARD_ALT);
         netflix.setOnClickListener(v -> openNetflix());
@@ -135,10 +146,10 @@ public class MainActivity extends Activity {
         netflixParams.topMargin = dp(10);
         quickCard.addView(netflix, netflixParams);
 
-        TextView help = text("ตั้งค่า 2 ข้อแรกเพียงครั้งเดียว จากนั้นเปิด Netflix ได้เลย ไม่ต้องเปิด NF-Skip ค้างไว้บนหน้าจอ", 12, MUTED, false);
+        setupHelp = text("รายการที่เปิดสิทธิ์แล้วจะหายไปจากหน้านี้โดยอัตโนมัติ", 12, MUTED, false);
         LinearLayout.LayoutParams helpParams = wrap();
         helpParams.topMargin = dp(11);
-        quickCard.addView(help, helpParams);
+        quickCard.addView(setupHelp, helpParams);
 
         advancedButton = makeButton("การตั้งค่าเพิ่มเติม  ＋", CARD_ALT);
         LinearLayout.LayoutParams advancedButtonParams = buttonMatch();
@@ -170,7 +181,7 @@ public class MainActivity extends Activity {
         appSettings.setOnClickListener(v -> openAppSettings());
 
         addText(advancedPanel,
-                "สำหรับ vivo: เปิด Autostart และอนุญาต Background power consumption ของ NF-Skip ในหน้าตั้งค่าแบตเตอรี่ด้วย",
+                "เพื่อให้ทำงานได้นานขึ้นบน vivo: เปิด Autostart, ตั้ง Background power consumption เป็น Allow / Don't restrict และอย่ากด Force stop หรือใช้แอป Cleaner ปิด NF-Skip\n\nข้อจำกัด: vivo บางรุ่นมีระบบปิด Accessibility เองหลังใช้งานไประยะหนึ่ง ซึ่งแอปไม่สามารถสั่งเปิดสิทธิ์กลับเองได้ ต้องกลับมาเปิดจาก Settings ด้วยตนเอง",
                 12, MUTED, false, dp(4), dp(10), dp(4), 0);
 
         diagnosticButton = makeButton("รายงานการตรวจจับ  ＋", CARD_ALT);
@@ -412,12 +423,39 @@ public class MainActivity extends Activity {
         if (statusTitle == null || statusDetail == null) return;
 
         boolean accessibility = isAccessibilityEnabled();
+        boolean batteryAllowed = isBatteryUnrestricted();
+        boolean serviceAlive = isServiceHeartbeatFresh();
+
+        if (accessibilityButton != null) {
+            accessibilityButton.setVisibility(accessibility ? View.GONE : View.VISIBLE);
+        }
+        if (batteryButton != null) {
+            batteryButton.setVisibility(batteryAllowed ? View.GONE : View.VISIBLE);
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) batteryButton.getLayoutParams();
+            params.topMargin = accessibility || batteryAllowed ? 0 : dp(10);
+            batteryButton.setLayoutParams(params);
+        }
+        if (setupHelp != null) {
+            if (accessibility && batteryAllowed) {
+                setupHelp.setText("ตั้งค่าสิทธิ์หลักครบแล้ว หากระบบปิด Accessibility ภายหลัง ปุ่มเปิดสิทธิ์จะกลับมาแสดงที่นี่");
+            } else if (accessibility) {
+                setupHelp.setText("Accessibility เปิดแล้ว เหลืออนุญาตการทำงานเบื้องหลัง");
+            } else if (batteryAllowed) {
+                setupHelp.setText("อนุญาตแบตเตอรี่แล้ว เหลือเปิด Accessibility");
+            } else {
+                setupHelp.setText("เปิดสิทธิ์ทั้งสองรายการ เมื่อเปิดแล้วปุ่มจะหายไปเอง");
+            }
+        }
+
         boolean master = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_MASTER, true);
         boolean skip = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_SKIP, true);
         boolean next = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_NEXT, false);
 
         if (!accessibility) {
-            statusTitle.setText("ยังไม่ได้เปิดสิทธิ์ Accessibility");
+            statusTitle.setText("ต้องเปิดสิทธิ์ Accessibility");
+            statusTitle.setTextColor(Color.rgb(255, 190, 90));
+        } else if (!serviceAlive) {
+            statusTitle.setText("สิทธิ์เปิดอยู่ · กำลังรอ Accessibility Service");
             statusTitle.setTextColor(Color.rgb(255, 190, 90));
         } else if (!master) {
             statusTitle.setText("ระบบอัตโนมัติปิดอยู่");
@@ -433,13 +471,22 @@ public class MainActivity extends Activity {
         String diagnostic = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(KEY_DIAGNOSTIC, "รอเปิด Netflix");
         detail.append("\nตรวจจับล่าสุด: ").append(diagnostic);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
-            boolean unrestricted = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-            detail.append("\nแบตเตอรี่: ").append(unrestricted ? "ไม่จำกัด" : "ยังอาจถูกจำกัด");
-        }
+        detail.append("\nAccessibility Service: ").append(serviceAlive ? "เชื่อมต่ออยู่" : (accessibility ? "ยังไม่มีสัญญาณการเชื่อมต่อ" : "ปิดอยู่"));
+        detail.append("\nแบตเตอรี่: ").append(batteryAllowed ? "ไม่จำกัด" : "ยังอาจถูกจำกัด");
         statusDetail.setText(detail.toString());
+    }
+
+    private boolean isBatteryUnrestricted() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        return power != null && power.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private boolean isServiceHeartbeatFresh() {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean active = prefs.getBoolean(KEY_SERVICE_ACTIVE, false);
+        long heartbeat = prefs.getLong(KEY_SERVICE_HEARTBEAT, 0L);
+        return active && heartbeat > 0L && System.currentTimeMillis() - heartbeat < 35000L;
     }
 
     private boolean isAccessibilityEnabled() {
