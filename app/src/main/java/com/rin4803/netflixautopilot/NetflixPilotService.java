@@ -310,6 +310,12 @@ public class NetflixPilotService extends AccessibilityService {
                 setDiagnostic("ส่งคำสั่งตอนถัดไปแล้ว กำลังรอ Netflix เปิดตอนใหม่");
                 return;
             }
+            if (!hasNearEndEvidence(root, 0, new int[]{0})) {
+                nextCandidateSince = 0L;
+                cancelPendingAction(ACTION_NEXT);
+                setDiagnostic("พบปุ่มตอนถัดไป แต่ยังไม่ถึงช่วงท้ายตอน จึงยังไม่กด");
+                return;
+            }
             if (pendingAction == ACTION_NEXT) return;
             if (nextTapAttempts >= MAX_NEXT_TAP_ATTEMPTS) {
                 setDiagnostic("แตะปุ่มตอนถัดไปแล้ว แต่ Netflix ยังไม่เปลี่ยนหน้าจอ");
@@ -362,9 +368,9 @@ public class NetflixPilotService extends AccessibilityService {
             String id = normalize(rawId.replace('_', ' ').replace('.', ' ').replace('-', ' '));
             if (action == ACTION_SKIP && id.contains("skip")
                     && (id.contains("intro") || id.contains("recap") || id.contains("credit"))) return true;
-            if (action == ACTION_NEXT && (id.contains("next episode") || id.contains("play next")
-                || id.contains("up next") || id.contains("autoplay") || id.contains("auto play")
-                || id.contains("next item") || id.contains("next title"))) return true;
+            // Do not infer Next Episode from generic IDs such as "autoplay" or
+            // "next item"; they can exist during ordinary playback.
+
         }
         return false;
     }
@@ -420,25 +426,21 @@ public class NetflixPilotService extends AccessibilityService {
                     || value.equals("ข้ามสรุปตอนก่อนหน้า");
         }
         if (action == ACTION_NEXT) {
-            return value.equals("play next episode") || value.startsWith("play next episode ")
-                    || value.contains("play next episode") || value.equals("play next") || value.contains("play next")
-                    || value.contains("next episode") || value.equals("watch next episode")
-                    || value.equals("เล่นตอนถัดไป") || value.startsWith("เล่นตอนถัดไป ") || value.contains("เล่นตอนถัดไป")
-                    || value.equals("เล่นตอนต่อไป") || value.startsWith("เล่นตอนต่อไป ") || value.contains("เล่นตอนต่อไป")
-                    || value.equals("ตอนถัดไป") || value.equals("ตอนต่อไป")
-                    || value.equals("เล่นรายการ") || value.startsWith("เล่นรายการ ")
-                    || value.equals("เล่นรายการถัดไป") || value.contains("เล่นรายการถัดไป")
-                    || value.contains("กำลังเล่นตอนถัดไป") || value.contains("กำลังเล่นรายการถัดไป")
-                    || value.contains("กำลังเล่นรายการ") || value.contains("กำลังเล่นตอน")
-                    || value.equals("เล่นรายการ") || value.startsWith("เล่นรายการ ")
-                    || value.equals("เล่นรายการนี้") || value.contains("รายการถัดไป")
-                    || value.contains("เล่นรายการต่อไป") || value.contains("รายการต่อไป")
-                    || value.contains("เริ่มตอนถัดไป") || value.contains("เริ่มตอนต่อไป")
-                    || value.contains("รายการจะเริ่มเล่น") || value.contains("เล่นตอนต่อไป")
-                    || value.equals("รับชมตอนถัดไป") || value.equals("ดูตอนถัดไป")
-                    || value.equals("up next") || value.startsWith("up next ")
-                    || value.contains("watch next") || value.contains("continue to next")
-                    || value.contains("playing next") || value.contains("play next title");
+            // Exact Next Episode controls only. Generic "Next", "Up Next",
+            // "Autoplay", and surrounding descriptions are not enough.
+            return value.equals("play next episode")
+                    || value.startsWith("play next episode ")
+                    || value.equals("watch next episode")
+                    || value.equals("next episode")
+                    || value.equals("play next")
+                    || value.equals("เล่นตอนถัดไป")
+                    || value.startsWith("เล่นตอนถัดไป ")
+                    || value.equals("เล่นตอนต่อไป")
+                    || value.startsWith("เล่นตอนต่อไป ")
+                    || value.equals("ตอนถัดไป")
+                    || value.equals("ตอนต่อไป")
+                    || value.equals("รับชมตอนถัดไป")
+                    || value.equals("ดูตอนถัดไป");
         }
         return false;
     }
@@ -522,10 +524,16 @@ public class NetflixPilotService extends AccessibilityService {
     private boolean hasExplicitNextCountdown(CharSequence raw) {
         if (raw == null) return false;
         String value = normalize(raw);
-        boolean phrase = (value.contains("next episode") && (value.contains("in ") || value.contains("starts in")))
-                || value.contains("ตอนถัดไปใน") || value.contains("ตอนต่อไปใน")
-                || value.contains("เริ่มตอนถัดไปใน") || value.contains("เริ่มตอนต่อไปใน");
-        return phrase && value.matches(".*\\d+.*");
+        boolean englishCountdown = (value.contains("next episode") || value.contains("up next"))
+                && value.matches(".*(?:in|starts in|starting in|playing in|autoplay in)\\s+\\d+.*");
+        boolean thaiCountdown = (value.contains("ตอนถัดไปใน")
+                || value.contains("ตอนต่อไปใน")
+                || value.contains("เริ่มตอนถัดไปใน")
+                || value.contains("เริ่มตอนต่อไปใน")
+                || value.contains("กำลังเล่นรายการใน")
+                || value.contains("เล่นรายการใน")
+                || value.contains("เริ่มเล่นใน"));
+        return englishCountdown || (thaiCountdown && value.matches(".*\\d+.*"));
     }
 
     private void scheduleAction(int action, int delayMs) {
@@ -552,6 +560,10 @@ public class NetflixPilotService extends AccessibilityService {
                 if (root.getPackageName() == null || !NETFLIX_PACKAGE.contentEquals(root.getPackageName())) return;
                 if (action == ACTION_NEXT && nextLatched) {
                     setDiagnostic("ยกเลิกการกด Next ซ้ำ เพราะส่งคำสั่งไปแล้ว");
+                    return;
+                }
+                if (action == ACTION_NEXT && !hasNearEndEvidence(root, 0, new int[]{0})) {
+                    setDiagnostic("ยกเลิกการกดตอนถัดไป เพราะยังไม่มีหลักฐานว่าถึงช่วงท้ายตอน");
                     return;
                 }
 
