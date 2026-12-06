@@ -439,6 +439,12 @@ public class NetflixPilotService extends AccessibilityService {
                     || value.startsWith("เล่นตอนต่อไป ")
                     || value.equals("ตอนถัดไป")
                     || value.equals("ตอนต่อไป")
+                    || value.equals("เล่นรายการ")
+                    || value.equals("เล่นรายการถัดไป")
+                    || value.equals("เล่นรายการต่อไป")
+                    || value.equals("รายการถัดไป")
+                    || value.equals("รายการต่อไป")
+                    || value.equals("up next")
                     || value.equals("รับชมตอนถัดไป")
                     || value.equals("ดูตอนถัดไป");
         }
